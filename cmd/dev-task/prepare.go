@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,6 +9,8 @@ import (
 	"github.com/firkatdavletov/DevTask/internal/inputs"
 	"github.com/firkatdavletov/DevTask/internal/processes"
 	"github.com/firkatdavletov/DevTask/internal/progress"
+	"github.com/firkatdavletov/DevTask/internal/state"
+	"github.com/firkatdavletov/DevTask/internal/storage"
 )
 
 type invocation struct {
@@ -19,6 +20,8 @@ type invocation struct {
 	Environment   inputs.Environment
 	Profile       *inputs.Profile
 	ReviewProfile *inputs.AgentProfile
+	RunDir        string
+	State         state.Data
 }
 
 func prepareInvocation(ctx context.Context, runner processes.Runner, args arguments) (invocation, error) {
@@ -73,8 +76,12 @@ func prepareInvocation(ctx context.Context, runner processes.Runner, args argume
 	call.Card, err = progress.Step(ctx, "Чтение карточки задачи", func(ctx context.Context) (inputs.Card, error) {
 		return inputs.ReadCard(cardPath)
 	})
-	if err != nil || args.command == "report" {
-		return call, err
+	if err != nil {
+		return invocation{}, err
+	}
+	call.RunDir = storage.TaskDir(config.RunsRoot, config.Repo, call.Card.Issue)
+	if args.command == "report" {
+		return call, nil
 	}
 	tools := []string{"git", "gh"}
 	if args.command == "run" {
@@ -83,21 +90,59 @@ func prepareInvocation(ctx context.Context, runner processes.Runner, args argume
 	_, err = progress.Step(ctx, "Проверка инструментов", func(context.Context) (bool, error) {
 		return true, call.Environment.CheckTools(cwd, tools...)
 	})
-	if err != nil || args.command != "run" {
-		return call, err
+	if err != nil {
+		return invocation{}, err
 	}
-	repoKey := sha256.Sum256([]byte(config.Repo))
-	statePath := filepath.Join(config.RunsRoot, fmt.Sprintf("%x", repoKey[:6]), call.Card.Issue, "state.json")
-	if inputs.IsFile(statePath) {
-		return call, nil
+	return prepareCycle(call)
+}
+
+// The preview reads existing checkpoints and prepares their cycle in memory.
+func prepareCycle(call invocation) (invocation, error) {
+	args, config := call.Args, call.Config
+	statePath := filepath.Join(call.RunDir, "state.json")
+	if storage.IsFile(statePath) {
+		saved, err := state.Load(statePath)
+		if err != nil {
+			return invocation{}, err
+		}
+		if err := saved.Migrate(); err != nil {
+			return invocation{}, err
+		}
+		call.State = saved
+		// Publication and continuation require remote and worktree validation
+		// before opening a new cycle.
+		if saved["phase"] == "published" || args.continuePR {
+			return call, nil
+		}
+	} else {
+		if args.command != "run" {
+			return call, nil
+		}
+		if args.continuePR {
+			return invocation{}, fmt.Errorf("Для --continue-pr нужно сохранённое состояние опубликованной задачи.")
+		}
 	}
-	if args.continuePR {
-		return invocation{}, fmt.Errorf("Для --continue-pr нужно сохранённое состояние опубликованной задачи.")
-	}
+
 	profile, err := config.ResolveProfile(call.Card)
 	if err != nil {
 		return invocation{}, err
 	}
 	call.Profile = &profile
+	if call.State != nil {
+		legacyText, err := config.LegacyTextProfile()
+		if err != nil {
+			return invocation{}, err
+		}
+		options := state.CycleOptions{
+			Profile: profile, LegacyText: &legacyText, Setup: config.Setup,
+			Rerun: args.rerun, SkipPlanning: args.skipPlanning, SkipReview: args.skipReview,
+		}
+		if err := call.State.ConfigureCycle(call.RunDir, options); err != nil {
+			return invocation{}, err
+		}
+		if err := call.State.Migrate(); err != nil {
+			return invocation{}, err
+		}
+	}
 	return call, nil
 }

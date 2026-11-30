@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/firkatdavletov/DevTask/internal/storage"
 )
 
 type Command struct {
@@ -43,14 +45,9 @@ func ReadConfig(project Project, warn func(string)) (ConfigDocument, error) {
 	if err != nil {
 		return ConfigDocument{}, err
 	}
-	var value any
-	if err := json.Unmarshal([]byte(text), &json.RawMessage{}); err != nil {
+	value, err := storage.DecodeJSON[any](text)
+	if err != nil {
 		return ConfigDocument{}, jsonError(text, err)
-	}
-	decoder := json.NewDecoder(strings.NewReader(text))
-	decoder.UseNumber()
-	if err := decoder.Decode(&value); err != nil {
-		return ConfigDocument{}, err
 	}
 	if raw, ok := value.(map[string]any); ok && warn != nil {
 		if _, present := raw["repo"]; present {
@@ -130,7 +127,7 @@ func parseConfig(project Project, raw map[string]any, reviewOnly bool) (Config, 
 			return Config{}, fmt.Errorf("%s", path.description)
 		}
 		var err error
-		*path.dest, err = resolvePath(value, anchor)
+		*path.dest, err = storage.ResolvePath(value, anchor)
 		if err != nil {
 			return Config{}, err
 		}

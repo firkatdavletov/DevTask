@@ -3,8 +3,13 @@ package main
 import (
 	"bytes"
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/firkatdavletov/DevTask/internal/inputs"
+	"github.com/firkatdavletov/DevTask/internal/state"
 )
 
 func TestArgumentExitCodes(t *testing.T) {
@@ -55,5 +60,27 @@ func TestHelpStopsArgumentParsing(t *testing.T) {
 		if code != 0 || stdout.String() != help || stderr.Len() != 0 {
 			t.Errorf("%q: exit = %d, stdout = %q, stderr = %q", argv, code, &stdout, &stderr)
 		}
+	}
+}
+
+func TestPreviewMigratesCheckpointWithoutWritingIt(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "state.json")
+	original := []byte(`{"workflow_version":2,"phase":"verified","base_sha":"base","worktree":"old-path"}`)
+	if err := os.WriteFile(path, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	call, err := prepareCycle(invocation{Args: arguments{command: "run"}, RunDir: dir,
+		Card: inputs.Card{Complexity: "medium"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if call.State["workflow_version"] != state.CurrentVersion || call.State["worktree"] != "old-path" ||
+		call.State["planning_status"] != "skipped" {
+		t.Fatalf("saved cycle was not recovered: %+v", call.State)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(got, original) {
+		t.Fatalf("preview changed checkpoint: %q, %v", got, err)
 	}
 }

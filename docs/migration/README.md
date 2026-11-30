@@ -101,6 +101,20 @@ Port path resolution, repository keys, atomic JSON writes, digests, state upgrad
 
 **Acceptance** Compatibility tests cover older states, missing fields, rejection of future versions, and Python reading state written by Go. Saved run and worktree paths remain usable.
 
+**Status** Complete for storage and state. Go shares path resolution, repository keys, SHA-256 digests, and JSON I/O across the preview and state code. It upgrades version 3 directly and recovers the execution settings of older cycles before promoting them to version 4. It preserves saved paths, unknown fields, explicit nulls, and repair counts. Reruns archive the previous card and cycle before clearing the current cycle's results. The preview reads and prepares existing task state in memory for `run` and `publish`. Checkpoint writes in the workflow will be connected as its stages are ported.
+
+Go writes JSON with sorted object keys and renames a unique temporary file from the same directory. Python reads the result with the same field values, including large integers. The compatibility tests also generate a Python report from a Go-written checkpoint and reopen its saved plan and legacy worktree paths.
+
+Run the storage and state comparisons with the Python reference environment active.
+
+```sh
+go build -o build/dev-task-state-probe ./internal/state/testdata/probe
+DEV_TASK_STATE_PROBE="$PWD/build/dev-task-state-probe" \
+  python3 -m unittest discover -s tests -p test_state_differential.py -v
+```
+
+Verification on macOS arm64 with Python 3.12.14: the reference suite collected 231 tests, with 10 optional Go comparisons skipped. All 20 differential tests passed with the Go binaries enabled. Go build, tests, vet, and race checks for storage and state passed.
+
 ### 6. Deliver offline report
 
 **Prerequisites** Subtasks 3, 4, and 5.

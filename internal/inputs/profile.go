@@ -130,6 +130,15 @@ func (config Config) ResolveProfile(card Card) (Profile, error) {
 	return result, err
 }
 
+// LegacyTextProfile restores the text role used before explicit role profiles.
+func (config Config) LegacyTextProfile() (AgentProfile, error) {
+	aliases, err := config.aliases()
+	if err != nil {
+		return AgentProfile{}, err
+	}
+	return resolveAgent(defaultText, "text", aliases)
+}
+
 func (config Config) ResolveReviewProfile() (AgentProfile, error) {
 	agents, _ := config.raw["agents"].(map[string]any)
 	value := withDefault(config.raw, "review_profile", withDefault(agents, "review", defaultProfiles["medium"]["review"]))

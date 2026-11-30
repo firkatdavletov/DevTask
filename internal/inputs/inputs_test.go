@@ -88,20 +88,6 @@ func TestProfileAndEnvironmentPrecedence(t *testing.T) {
 	}
 }
 
-func TestResolvePathFollowsLinkBeforeParent(t *testing.T) {
-	root, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink("deeper/target", filepath.Join(root, "link")); err != nil {
-		t.Fatal(err)
-	}
-	got, err := resolvePath("link/../new", root)
-	if want := filepath.Join(root, "deeper", "new"); err != nil || got != want {
-		t.Fatalf("resolved %q, %v; want %q", got, err, want)
-	}
-}
-
 func TestCardPreservesFrontMatterSemantics(t *testing.T) {
 	text := "---\ndefaults: &card {issue: '123', base: main, title: fallback}\n<<: *card\nissue: !!str 0123\ntitle: old\ntitle: >-\n  This is\n  a title\njira: 0x00\ncomplexity: SIMPLE\n---\nОписание\n"
 	card, err := parseCard(text)

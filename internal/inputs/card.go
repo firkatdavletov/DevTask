@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/firkatdavletov/DevTask/internal/storage"
 )
 
 var issuePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
@@ -22,11 +24,11 @@ func ResolveCardPath(cwd, selector string, byIssue bool, config Config) (string,
 			return "", fmt.Errorf("Укажите tasks_root в конфигурации для запуска задачи по идентификатору.")
 		}
 		selector = config.TasksRoot + "/" + selector + "/task.md"
-		if !IsFile(selector) {
+		if !storage.IsFile(selector) {
 			return "", fmt.Errorf("Карточка задачи не найдена: %s", selector)
 		}
 	}
-	return resolvePath(selector, cwd)
+	return storage.ResolvePath(selector, cwd)
 }
 
 func ReadCard(path string) (Card, error) {
