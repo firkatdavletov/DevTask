@@ -35,7 +35,7 @@ Create a Go module and `cmd/dev-task` entry point. Build a harness that runs Pyt
 
 **Acceptance** The harness runs both executables and detects a deliberately changed exit code or artifact. It does not contact real Codex or GitHub services.
 
-**Status** Complete. Go 1.25 or newer builds the preview. It returns exit status 2 for a missing command and reports that other commands are unavailable. Subtask 3 ports the CLI arguments and diagnostics.
+**Status** Complete. Go 1.25 or newer builds the preview. See subtask 3 for its current command-line behavior.
 
 Build the preview into a separate directory and run the differential tests with the Python reference environment active.
 
@@ -46,7 +46,7 @@ go vet ./...
 DEV_TASK_GO_BINARY="$PWD/build/dev-task-go" python3 -m unittest discover -s tests -p test_differential.py -v
 ```
 
-The comparison runs each command in a fresh fixture with a local bare Git remote and the Python suite's fake Codex and GitHub commands. It compares exit status, both output streams, checkout status, refs, run files, and recorded fake calls. The Go smoke test compares missing-command behavior and checks the preview's expected diagnostic. The offline report tests use Python on both sides to verify that equivalent runs match and that deliberate changes to exit status and a saved report are detected.
+The comparison runs each command in a fresh fixture with a local bare Git remote and the Python suite's fake Codex and GitHub commands. It compares exit status, both output streams, checkout status, refs, run files, and recorded fake calls. Go input tests compare help, argument errors, and configuration and card validation. The offline report tests use Python on both sides to verify that equivalent runs match and that deliberate changes to exit status and a saved report are detected.
 
 ### 3. Port CLI inputs and configuration
 
@@ -57,6 +57,12 @@ The comparison runs each command in a fresh fixture with a local bare Git remote
 Port argument parsing, help, task-card YAML, task-ID lookup, project and configuration paths, model profiles, validation, and child environment settings.
 
 **Acceptance** Differential tests cover valid and invalid inputs, relative paths, profile precedence, deprecated configuration, and the Python CLI's exit codes. YAML behavior matches the existing PyYAML parser for supported cards.
+
+**Status** Complete for the input layer. The preview accepts the four command names and validates their inputs before stopping. Missing or invalid arguments keep the reference exit codes and diagnostics in the differential suite. Valid inputs reach the preview diagnostic and exit 1 until their workflow is ported. The preview performs local Git queries for project and review inputs. It does not write run state, create worktrees, or invoke Codex or GitHub.
+
+The Go card reader uses the Go YAML parser for structure and PyYAML's scalar rules for task fields. Tests cover unquoted booleans, numbers and dates, quoted strings, folded titles, aliases, merges, and repeated keys. Malformed YAML can produce parser-specific diagnostics. The input layer reports an invalid non-string `remote` as a configuration error, where Python can raise a traceback. Animated terminal progress belongs to subtask 4.
+
+Verification on macOS arm64 with Python 3.12.14 and PyYAML 6.0.3: the Python baseline suite completed 222 tests with one Go preview test skipped. The expanded differential suite ran with the Go binary enabled. Go build, tests and vet passed.
 
 ### 4. Port process execution and progress
 
