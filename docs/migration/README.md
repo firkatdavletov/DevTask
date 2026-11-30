@@ -60,7 +60,7 @@ Port argument parsing, help, task-card YAML, task-ID lookup, project and configu
 
 **Status** Complete for the input layer. The preview accepts the four command names and validates their inputs before stopping. Missing or invalid arguments keep the reference exit codes and diagnostics in the differential suite. Valid inputs reach the preview diagnostic and exit 1 until their workflow is ported. The preview performs local Git queries for project and review inputs. It does not write run state, create worktrees, or invoke Codex or GitHub.
 
-The Go card reader uses the Go YAML parser for structure and PyYAML's scalar rules for task fields. Tests cover unquoted booleans, numbers and dates, quoted strings, folded titles, aliases, merges, and repeated keys. Malformed YAML can produce parser-specific diagnostics. The input layer reports an invalid non-string `remote` as a configuration error, where Python can raise a traceback. Animated terminal progress belongs to subtask 4.
+The Go card reader uses the Go YAML parser for structure and PyYAML's scalar rules for task fields. Tests cover unquoted booleans, numbers and dates, quoted strings, folded titles, aliases, merges, and repeated keys. Malformed YAML can produce parser-specific diagnostics. The input layer reports an invalid non-string `remote` as a configuration error, where Python can raise a traceback.
 
 Verification on macOS arm64 with Python 3.12.14 and PyYAML 6.0.3: the Python baseline suite completed 222 tests with one Go preview test skipped. The expanded differential suite ran with the Go binary enabled. Go build, tests and vet passed.
 
@@ -73,6 +73,23 @@ Verification on macOS arm64 with Python 3.12.14 and PyYAML 6.0.3: the Python bas
 Implement a testable external-process interface using `context.Context`. Preserve arguments, working directories, child environments, output logs, timeouts, progress events, and terminal rendering.
 
 **Acceptance** Differential tests cover normal and redirected output, failures, and interruption. A cancellation test confirms that a spawned descendant is cleaned up with its process group.
+
+**Status** Complete. Go uses the shared process runner for the preview's Git queries. It captures separate stdout and stderr or writes directly to separate or combined logs. The runner uses the child working directory and environment, honors deadlines and cancellation, and terminates the process group with SIGTERM and a five-second grace period before SIGKILL. It checks the whole group even if the leader exits first. Captured output assumes UTF-8, and Go reports deadlines as context errors.
+
+Progress events carry the operation, nested step IDs, and statuses. The renderer animates the active step in a terminal and keeps a plain history for redirected output, CI, and dumb terminals. Workflow commands will use these packages as they are ported.
+
+Run the process and terminal comparisons alongside the CLI differential suite with the Python reference environment active.
+
+```sh
+go build -o build/dev-task-go ./cmd/dev-task
+go build -o build/dev-task-process-probe ./internal/processes/testdata/probe
+DEV_TASK_GO_BINARY="$PWD/build/dev-task-go" DEV_TASK_PROCESS_PROBE="$PWD/build/dev-task-process-probe" \
+  python3 -m unittest discover -s tests -p 'test_*differential.py' -v
+```
+
+The comparisons use local fixtures to check arguments, environment, working directory, captured output, raw log bytes, failure diagnostics, deadlines, terminal progress, and the CLI's SIGINT exit code. The Go cancellation test verifies that a descendant that ignores SIGTERM stops after escalation, even when its parent exits first.
+
+Verification on macOS arm64 with Python 3.12.14: the reference run completed 228 tests with seven Go input comparisons skipped. All 12 comparisons passed with both Go binaries enabled. Go tests, vet, and the race detector for the process and progress packages passed. The Linux amd64 cross-build also passed.
 
 ### 5. Port storage and workflow state
 

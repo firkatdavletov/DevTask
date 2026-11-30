@@ -4,11 +4,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 
 	"github.com/firkatdavletov/DevTask/internal/inputs"
+	"github.com/firkatdavletov/DevTask/internal/processes"
+	"github.com/firkatdavletov/DevTask/internal/progress"
 )
 
 type invocation struct {
@@ -20,24 +21,26 @@ type invocation struct {
 	ReviewProfile *inputs.AgentProfile
 }
 
-func prepareInvocation(ctx context.Context, args arguments, out io.Writer) (invocation, error) {
+func prepareInvocation(ctx context.Context, runner processes.Runner, args arguments) (invocation, error) {
 	var cwd string
-	project, err := inputStep(out, "Загрузка проекта", func() (inputs.Project, error) {
+	project, err := progress.Step(ctx, "Загрузка проекта", func(ctx context.Context) (inputs.Project, error) {
 		var err error
 		cwd, err = os.Getwd()
 		if err != nil {
 			return inputs.Project{}, err
 		}
-		return inputs.LoadProject(ctx, cwd, args.project, args.config, args.command == "report")
+		return inputs.LoadProject(ctx, runner, cwd, args.project, args.config, args.command == "report")
 	})
 	if err != nil {
 		return invocation{}, err
 	}
-	doc, err := inputs.ReadConfig(project, func(message string) { fmt.Fprintln(out, message) })
+	doc, err := inputs.ReadConfig(project, func(message string) {
+		progress.Emit(ctx, progress.Event{Kind: "warning", Message: message, Details: map[string]any{"field": "repo"}})
+	})
 	if err != nil {
 		return invocation{}, err
 	}
-	config, err := inputStep(out, "Проверка конфигурации", func() (inputs.Config, error) {
+	config, err := progress.Step(ctx, "Проверка конфигурации", func(ctx context.Context) (inputs.Config, error) {
 		return doc.Validate(args.command == "review")
 	})
 	if err != nil {
@@ -53,11 +56,11 @@ func prepareInvocation(ctx context.Context, args arguments, out io.Writer) (invo
 			err = call.Environment.CheckTools(cwd, "git", config.CodexBin)
 		}
 		if err == nil {
-			err = call.Environment.ValidateReviewRefs(ctx, config, args.card, args.base)
+			err = call.Environment.ValidateReviewRefs(ctx, runner, config, args.card, args.base)
 		}
 		if err != nil {
 			// The complete review step is migrated with branch review.
-			_, err = inputStep(out, "Review удалённой ветки", func() (bool, error) { return false, err })
+			_, err = progress.Step(ctx, "Review удалённой ветки", func(context.Context) (bool, error) { return false, err })
 			return invocation{}, err
 		}
 		call.ReviewProfile = &profile
@@ -67,7 +70,7 @@ func prepareInvocation(ctx context.Context, args arguments, out io.Writer) (invo
 	if err != nil {
 		return invocation{}, err
 	}
-	call.Card, err = inputStep(out, "Чтение карточки задачи", func() (inputs.Card, error) {
+	call.Card, err = progress.Step(ctx, "Чтение карточки задачи", func(ctx context.Context) (inputs.Card, error) {
 		return inputs.ReadCard(cardPath)
 	})
 	if err != nil || args.command == "report" {
@@ -77,7 +80,7 @@ func prepareInvocation(ctx context.Context, args arguments, out io.Writer) (invo
 	if args.command == "run" {
 		tools = append(tools, config.CodexBin)
 	}
-	_, err = inputStep(out, "Проверка инструментов", func() (bool, error) {
+	_, err = progress.Step(ctx, "Проверка инструментов", func(context.Context) (bool, error) {
 		return true, call.Environment.CheckTools(cwd, tools...)
 	})
 	if err != nil || args.command != "run" {

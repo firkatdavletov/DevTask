@@ -6,12 +6,12 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"os/user"
 	"path/filepath"
 	"strings"
 	"syscall"
-	"time"
+
+	"github.com/firkatdavletov/DevTask/internal/processes"
 )
 
 type Project struct {
@@ -19,7 +19,7 @@ type Project struct {
 	ConfigPath string
 }
 
-func LoadProject(ctx context.Context, cwd string, projectPath, configPath *string, offline bool) (Project, error) {
+func LoadProject(ctx context.Context, runner processes.Runner, cwd string, projectPath, configPath *string, offline bool) (Project, error) {
 	directory := cwd
 	if projectPath != nil {
 		directory = *projectPath
@@ -45,15 +45,17 @@ func LoadProject(ctx context.Context, cwd string, projectPath, configPath *strin
 		if !isDir(directory) {
 			return Project{}, fmt.Errorf("Каталог проекта не найден: %s", directory)
 		}
-		git := inheritedEnvironment(os.Environ()).executable(directory, "git")
-		if git == "" {
-			return Project{}, fmt.Errorf("[Errno 2] No such file or directory: 'git'")
-		}
-		out, err := gitOutput(ctx, git, directory, nil, "rev-parse", "--show-toplevel")
+		result, err := runner.Capture(ctx, processes.Command{
+			Args: []string{"git", "rev-parse", "--show-toplevel"}, Dir: directory,
+		}, false)
 		if err != nil {
+			var pathError *os.PathError
+			if errors.As(err, &pathError) && pathError.Path == "git" {
+				return Project{}, formatFileError(pathError, "git")
+			}
 			return Project{}, err
 		}
-		root, err = resolvePath(strings.TrimSpace(string(out)), cwd)
+		root, err = resolvePath(strings.TrimSpace(result.Stdout), cwd)
 		if err != nil {
 			return Project{}, err
 		}
@@ -69,22 +71,6 @@ func LoadProject(ctx context.Context, cwd string, projectPath, configPath *strin
 		return Project{}, fmt.Errorf("Конфигурация не найдена: %s. Создайте файл или передайте --config.", config)
 	}
 	return Project{Root: root, ConfigPath: config}, nil
-}
-
-func gitOutput(ctx context.Context, git, directory string, env []string, args ...string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, 120*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, git, args...)
-	cmd.Dir, cmd.Env = directory, env
-	out, err := cmd.Output()
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
-	}
-	var exit *exec.ExitError
-	if errors.As(err, &exit) {
-		return nil, fmt.Errorf("Команда git %s завершилась с кодом %d.", args[0], exit.ExitCode())
-	}
-	return out, err
 }
 
 func isDir(path string) bool {
@@ -173,16 +159,20 @@ func resolvePath(value, anchor string) (string, error) {
 func readText(path string) (string, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		var pathErr *fs.PathError
-		var errno syscall.Errno
-		if errors.As(err, &pathErr) && errors.As(pathErr.Err, &errno) {
-			message := errno.Error()
-			message = strings.ToUpper(message[:1]) + message[1:]
-			return "", fmt.Errorf("[Errno %d] %s: %s", errno, message, pathRepr(path))
-		}
-		return "", err
+		return "", formatFileError(err, path)
 	}
 	return decodeText(data)
+}
+
+func formatFileError(err error, path string) error {
+	var pathErr *fs.PathError
+	var errno syscall.Errno
+	if errors.As(err, &pathErr) && errors.As(pathErr.Err, &errno) {
+		message := errno.Error()
+		message = strings.ToUpper(message[:1]) + message[1:]
+		return fmt.Errorf("[Errno %d] %s: %s", errno, message, pathRepr(path))
+	}
+	return err
 }
 
 func pathRepr(path string) string {

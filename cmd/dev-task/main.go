@@ -7,15 +7,18 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"time"
+
+	"github.com/firkatdavletov/DevTask/internal/processes"
+	"github.com/firkatdavletov/DevTask/internal/progress"
 )
 
 const previewUnavailable = "Go preview does not implement commands yet"
 
 func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer cancel()
-	os.Exit(run(ctx, os.Args[1:], os.Stdout, os.Stderr))
+	code := run(ctx, os.Args[1:], os.Stdout, os.Stderr)
+	cancel()
+	os.Exit(code)
 }
 
 func run(ctx context.Context, argv []string, stdout, stderr io.Writer) int {
@@ -33,7 +36,11 @@ func run(ctx context.Context, argv []string, stdout, stderr io.Writer) int {
 		fmt.Fprint(stdout, help)
 		return 0
 	}
-	_, err = prepareInvocation(ctx, args, stdout)
+	renderer := progress.NewRenderer(stdout, progress.TerminalOptions(stdout))
+	defer renderer.Close()
+	ctx = progress.WithObserver(ctx, args.command, renderer.Handle)
+	_, err = prepareInvocation(ctx, processes.Local{}, args)
+	renderer.Close()
 	if errors.Is(ctx.Err(), context.Canceled) {
 		if args.command == "review" {
 			fmt.Fprintln(stdout, "Остановлено. Результаты review сохранены.")
@@ -47,20 +54,4 @@ func run(ctx context.Context, argv []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintln(stderr, "dev-task:", err)
 	return 1
-}
-
-// Render the redirected CLI's input steps. Terminal animation and the event
-// layer are handled in subtask 4.
-func inputStep[T any](out io.Writer, name string, action func() (T, error)) (T, error) {
-	fmt.Fprintln(out, "[Начато]", name)
-	start := time.Now()
-	result, err := action()
-	label := "Готово"
-	if errors.Is(err, context.Canceled) {
-		label = "Прервано"
-	} else if err != nil {
-		label = "Ошибка"
-	}
-	fmt.Fprintf(out, "[%s] %s — %.1f с\n", label, name, time.Since(start).Seconds())
-	return result, err
 }

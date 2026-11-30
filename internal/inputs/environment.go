@@ -4,11 +4,10 @@ import (
 	"context"
 	"fmt"
 	"maps"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
+
+	"github.com/firkatdavletov/DevTask/internal/processes"
 )
 
 type Environment map[string]string
@@ -41,59 +40,35 @@ func (env Environment) Environ() []string {
 }
 
 func (env Environment) CheckTools(cwd string, names ...string) error {
+	environ := env.Environ()
 	for _, name := range names {
-		if env.executable(cwd, name) == "" {
+		if _, err := processes.LookPath(name, cwd, environ); err != nil {
 			return fmt.Errorf("Команда не найдена: %s", name)
 		}
 	}
 	return nil
 }
 
-func (env Environment) executable(cwd, name string) string {
-	executable := func(path string) string {
-		if !filepath.IsAbs(path) {
-			path = filepath.Join(cwd, path)
-		}
-		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && syscall.Access(path, 1) == nil {
-			return path
-		}
-		return ""
+func (env Environment) ValidateReviewRefs(ctx context.Context, runner processes.Runner, config Config, branch, base string) error {
+	command := processes.Command{
+		Args: []string{"git", "rev-parse", "--show-toplevel"}, Dir: config.Repo, Env: env.Environ(),
 	}
-	if name == "" {
-		return ""
-	}
-	if strings.ContainsRune(name, '/') {
-		return executable(name)
-	}
-	path, exists := env["PATH"]
-	if !exists {
-		path = "/bin:/usr/bin"
-	}
-	for _, dir := range strings.Split(path, string(os.PathListSeparator)) {
-		if result := executable(filepath.Join(dir, name)); result != "" {
-			return result
-		}
-	}
-	return ""
-}
-
-func (env Environment) ValidateReviewRefs(ctx context.Context, config Config, branch, base string) error {
-	git, environ := env.executable(config.Repo, "git"), env.Environ()
-	root, err := gitOutput(ctx, git, config.Repo, environ, "rev-parse", "--show-toplevel")
+	root, err := runner.Capture(ctx, command, false)
 	if err != nil {
 		return err
 	}
-	if strings.TrimSpace(string(root)) != config.Repo {
+	if strings.TrimSpace(root.Stdout) != config.Repo {
 		return fmt.Errorf("config.repo должен быть корнем checkout.")
 	}
 	for _, ref := range []string{branch, base} {
 		if !strings.HasPrefix(ref, "refs/") && !strings.HasPrefix(ref, config.Remote+"/") {
-			_, err := gitOutput(ctx, git, config.Repo, environ, "check-ref-format", "refs/heads/"+ref)
-			if err == nil {
-				continue
+			command.Args = []string{"git", "check-ref-format", "refs/heads/" + ref}
+			result, err := runner.Capture(ctx, command, true)
+			if err != nil {
+				return err
 			}
-			if ctx.Err() != nil {
-				return ctx.Err()
+			if result.ExitCode == 0 {
+				continue
 			}
 		}
 		return fmt.Errorf("Нужно корректное имя ветки без префикса remote: %s", ref)
