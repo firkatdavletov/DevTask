@@ -9,6 +9,7 @@ import (
 	"github.com/firkatdavletov/DevTask/internal/inputs"
 	"github.com/firkatdavletov/DevTask/internal/processes"
 	"github.com/firkatdavletov/DevTask/internal/progress"
+	"github.com/firkatdavletov/DevTask/internal/repository"
 	"github.com/firkatdavletov/DevTask/internal/state"
 	"github.com/firkatdavletov/DevTask/internal/storage"
 )
@@ -93,6 +94,14 @@ func prepareInvocation(ctx context.Context, runner processes.Runner, args argume
 	if err != nil {
 		return invocation{}, err
 	}
+	// The preview only reads the checkpoint, but must not race a Python
+	// workflow preparing the same task in another checkout.
+	client := repository.Client{Runner: runner, Env: call.Environment.Environ()}
+	release, err := client.LockRun(ctx, config.Repo, call.Card.Issue)
+	if err != nil {
+		return invocation{}, err
+	}
+	defer release()
 	return prepareCycle(call)
 }
 

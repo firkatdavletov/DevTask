@@ -147,6 +147,21 @@ Port remote validation, worktree creation and reuse, file and Git snapshots, pat
 
 **Acceptance** Tests cover existing and new worktrees, copy failures and retries, and changes to files, index, branch, or HEAD. Concurrent Python and Go processes share the per-issue lock, three repository slots, and Git write lock across linked worktrees.
 
+**Status** Complete for repository operations. The Go preview takes the issue lock and a repository slot before reading task state for `run` and `publish`. The locks live in the common Git directory shared by all worktrees. Waiting for the Git write lock is cancellable. Offline reports still use only the per-run usage lock.
+
+`internal/repository` validates fetch and push URLs, fetches the base, and creates or reopens the saved worktree. Go embeds the same Bash helper that ships with Python. It saves `local_files_copied: false` before launching the helper and retries a failed copy on the next preparation. After a successful copy, or when a legacy state lacks the flag, it preserves local edits. Copy failure diagnostics name the temporary script path in Go and the installed script path in Python.
+
+Read-only snapshots capture HEAD, branch, the worktree's index digest, file digests, modes and symlink targets without staging changes. Path checks include both sides of renames and changes relative to both task and cycle bases. The repository probe exercises these operations in local Git fixtures. The preview leaves worktree creation to the workflow integration in subtask 10.
+
+```sh
+go build -o build/dev-task-go ./cmd/dev-task
+go build -o build/dev-task-repository-probe ./internal/repository/testdata/probe
+DEV_TASK_GO_BINARY="$PWD/build/dev-task-go" DEV_TASK_REPOSITORY_PROBE="$PWD/build/dev-task-repository-probe" \
+  python3 -m unittest discover -s tests -p test_repository_differential.py -v
+```
+
+Verification on macOS arm64 with Python 3.12.16 and PyYAML 6.0.3 passed all 221 Python reference tests. All 33 differential tests passed with the Go binaries enabled, including the eight new repository and CLI comparisons. Go tests, race detection, vet, and Linux amd64 cross-builds of the CLI and repository probe passed.
+
 ### 8. Port Codex sessions
 
 **Prerequisites** Subtasks 3, 4, 6, and 7.

@@ -8,8 +8,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"syscall"
-	"time"
 
 	"github.com/firkatdavletov/DevTask/internal/progress"
 	"github.com/firkatdavletov/DevTask/internal/storage"
@@ -86,28 +84,7 @@ func rebuild(ctx context.Context, state object, runDir, reportPath string, branc
 }
 
 func usageLock(ctx context.Context, runDir string) (*os.File, error) {
-	lock, err := os.OpenFile(filepath.Join(runDir, "usage.lock"), os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0666)
-	if err != nil {
-		return nil, err
-	}
-	retry := time.NewTicker(25 * time.Millisecond)
-	defer retry.Stop()
-	for ctx.Err() == nil {
-		err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-		if err == nil {
-			return lock, nil
-		}
-		if err != syscall.EWOULDBLOCK && err != syscall.EINTR {
-			lock.Close()
-			return nil, err
-		}
-		select {
-		case <-ctx.Done():
-		case <-retry.C:
-		}
-	}
-	lock.Close()
-	return nil, ctx.Err()
+	return storage.LockFile(ctx, filepath.Join(runDir, "usage.lock"), true)
 }
 
 type reviewCycle struct {
