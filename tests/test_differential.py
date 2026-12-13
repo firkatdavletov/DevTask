@@ -1,4 +1,5 @@
 """Compare CLI behavior using independent local repositories and fake services."""
+from contextlib import nullcontext
 import hashlib
 import json
 import os
@@ -17,7 +18,7 @@ REPORT_ARGS = ("report", "task.md", "--project", "repo", "--config", "config.jso
 PROGRESS_DURATION = re.compile(r"(?m)^(\[(?:Готово|Ошибка|Прервано)\] [^\n]+) — \d+\.\d+ с$".encode())
 
 
-def observe(executable, args, prepare=None, *, cwd="."):
+def observe(executable, args, prepare=None, *, cwd=".", before_run=None):
     with tempfile.TemporaryDirectory(prefix="devtask-diff-") as directory:
         root = Path(directory).resolve()
         repo = root / "repo"
@@ -58,7 +59,8 @@ def observe(executable, args, prepare=None, *, cwd="."):
             return value.replace(os.fsencode(root), b"<fixture>").replace(
                 f"/{repo_key}/".encode(), b"/<repo-key>/")
 
-        result = subprocess.run([*executable, *args], cwd=root / cwd, env=env, capture_output=True, timeout=30)
+        with before_run(root) if before_run else nullcontext():
+            result = subprocess.run([*executable, *args], cwd=root / cwd, env=env, capture_output=True, timeout=30)
         observation = {
             "exit code": result.returncode,
             "stdout": PROGRESS_DURATION.sub(rb"\1 <elapsed>", normalize(result.stdout)),
@@ -71,7 +73,7 @@ def observe(executable, args, prepare=None, *, cwd="."):
             if path.is_file():
                 name = normalize(b"/" + os.fsencode(path.relative_to(root)))[1:].decode()
                 observation[name] = normalize(path.read_bytes())
-        for name in ("calls", "codex-calls.jsonl", "github-prs.json"):
+        for name in ("calls", "codex-calls.jsonl", "github-prs.json", "unexpected-tools"):
             path = root / name
             if path.is_file():
                 observation[name] = normalize(path.read_bytes())
@@ -129,19 +131,12 @@ sys.exit(42)
 
 @unittest.skipUnless(os.environ.get("DEV_TASK_GO_BINARY"), "set DEV_TASK_GO_BINARY to test the Go preview")
 class GoInputsTest(unittest.TestCase):
-    def compare(self, args, prepare=None, *, cwd=".", code=1, python_diagnostic=None):
+    def compare(self, args, prepare=None, *, cwd=".", code=1):
         binary = Path(os.environ["DEV_TASK_GO_BINARY"]).resolve(strict=True)
         reference = observe(PYTHON_CLI, args, prepare, cwd=cwd)
         preview = observe((str(binary),), args, prepare, cwd=cwd)
         self.assertEqual(reference["exit code"], code, reference["stderr"])
-        delta = differences(reference, preview)
-        if python_diagnostic is None:
-            self.assertEqual(delta, {})
-        else:
-            self.assertEqual(delta, {"stderr": (
-                ("dev-task: " + python_diagnostic + "\n").encode(),
-                b"dev-task: Go preview does not implement commands yet\n",
-            )})
+        self.assertEqual(differences(reference, preview), {})
         self.assertNotIn("calls", preview)
         return preview
 
@@ -174,13 +169,11 @@ class GoInputsTest(unittest.TestCase):
         self.compare(("run", "card.md", "--project", ".", "--config", "absent.json"))
         self.compare(("run", "card.md", "--project", "repo"))
         self.compare(("run", "missing.md", *INPUT_ARGS[2:]), setup_inputs)
-        self.compare(("report", "../../card.md"), default_config, cwd="repo/subdir",
-                     python_diagnostic="Состояние задачи не найдено; сначала выполните run.")
+        self.compare(("report", "../../card.md"), default_config, cwd="repo/subdir")
         self.compare(("report", "../card.md", "--project", "../repo", "--conf=config.json"),
-                     setup_inputs, cwd="settings",
-                     python_diagnostic="Состояние задачи не найдено; сначала выполните run.")
+                     setup_inputs, cwd="settings")
         self.compare(("report", "--project", "removed-checkout", "--config", "settings/config.json", "--", "-card.md"),
-                     setup_inputs, python_diagnostic="Состояние задачи не найдено; сначала выполните run.")
+                     setup_inputs)
 
     def test_configuration_errors_and_deprecation(self):
         invalid_configs = (
@@ -228,8 +221,7 @@ class GoInputsTest(unittest.TestCase):
         for yaml in (metadata, "issue: 1e3\nbase: 0o45\ntitle: 'no'\njira: 0.0"):
             with self.subTest(yaml=yaml):
                 self.compare(("report", *INPUT_ARGS[1:]),
-                             lambda root, key: setup_inputs(root, key, yaml=yaml),
-                             python_diagnostic="Состояние задачи не найдено; сначала выполните run.")
+                             lambda root, key: setup_inputs(root, key, yaml=yaml))
 
     def test_task_lookup_and_profile_precedence(self):
         for config, diagnostic in (

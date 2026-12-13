@@ -58,7 +58,7 @@ Port argument parsing, help, task-card YAML, task-ID lookup, project and configu
 
 **Acceptance** Differential tests cover valid and invalid inputs, relative paths, profile precedence, deprecated configuration, and the Python CLI's exit codes. YAML behavior matches the existing PyYAML parser for supported cards.
 
-**Status** Complete for the input layer. The preview accepts the four command names and validates their inputs before stopping. Missing or invalid arguments keep the reference exit codes and diagnostics in the differential suite. Valid inputs reach the preview diagnostic and exit 1 until their workflow is ported. The preview performs local Git queries for project and review inputs. It does not write run state, create worktrees, or invoke Codex or GitHub.
+**Status** Complete for the input layer. The preview accepts the four command names and validates their inputs. Missing or invalid arguments keep the reference exit codes and diagnostics in the differential suite. Commands whose workflows are pending return the preview diagnostic and exit 1. The input layer performs local Git queries for project and review inputs. See subtask 6 for offline reporting.
 
 The Go card reader uses the Go YAML parser for structure and PyYAML's scalar rules for task fields. Tests cover unquoted booleans, numbers and dates, quoted strings, folded titles, aliases, merges, and repeated keys. Malformed YAML can produce parser-specific diagnostics. The input layer reports an invalid non-string `remote` as a configuration error, where Python can raise a traceback.
 
@@ -124,6 +124,18 @@ Verification on macOS arm64 with Python 3.12.14: the reference suite collected 2
 Rebuild `report.json` and `report.md` from existing state and logs, including branch reviews and session usage.
 
 **Acceptance** Differential tests cover historical and partial runs, cached tokens, unavailable usage, and final report output. Reporting succeeds with a removed checkout, unavailable external tools, and all workflow slots occupied.
+
+**Status** Complete. The Go `report` command rebuilds `report.json` and `report.md` from the saved checkpoint and session logs. It recovers historical sessions, preserves planning and review history, and totals cached input within the input token count. It also renders saved branch-review state. The standalone `review` workflow is tracked in subtask 9.
+
+The command leaves `state.json` intact and shares Python's per-run `usage.lock` for task reports. The lock wait can be interrupted. The differential tests compare JSON field values because Go sorts object keys. Markdown and the complete CLI output are compared byte for byte after normalizing fixture paths and progress timings.
+
+```sh
+go build -o build/dev-task-go ./cmd/dev-task
+DEV_TASK_GO_BINARY="$PWD/build/dev-task-go" \
+  python3 -m unittest discover -s tests -p test_report_differential.py -v
+```
+
+Verification on macOS arm64 with Python 3.12.16 and PyYAML 6.0.3 collected 239 tests in the reference run. All 221 Python tests passed, with 18 optional Go comparisons skipped. All 25 differential tests passed with the Go binaries enabled. The Python blocked-review test returned `Operation not permitted` in a parallel run and passed both on its own and in the sequential suite. Go build, tests, vet, and race checks for reports and storage passed. The Linux amd64 cross-build passed.
 
 ### 7. Port Git worktrees, locks, and snapshots
 

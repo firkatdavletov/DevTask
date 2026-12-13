@@ -1,4 +1,4 @@
-package inputs
+package storage
 
 import (
 	"encoding/json"
@@ -8,9 +8,9 @@ import (
 	"unicode/utf8"
 )
 
-// Translate the common decoder failures into the reference CLI's diagnostic
+// JSONError translates common decoder failures into the reference CLI's diagnostic
 // format. Keep the original error for decoder errors without an equivalent.
-func jsonError(text string, err error) error {
+func JSONError(text string, err error) error {
 	if strings.HasPrefix(text, "\ufeff") {
 		return fmt.Errorf("Unexpected UTF-8 BOM (decode using utf-8-sig): line 1 column 1 (char 0)")
 	}

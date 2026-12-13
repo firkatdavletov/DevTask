@@ -35,6 +35,15 @@ func ReadJSON[T any](path string) (T, error) {
 // WriteJSON publishes a complete document in one rename. A private filename
 // in the same directory prevents concurrent writers from sharing a temp file.
 func WriteJSON(path string, value any) error {
+	return writeAtomic(path, func(file *os.File) error {
+		encoder := json.NewEncoder(file)
+		encoder.SetEscapeHTML(false)
+		encoder.SetIndent("", "  ")
+		return encoder.Encode(value)
+	})
+}
+
+func writeAtomic(path string, write func(*os.File) error) error {
 	name := filepath.Join(filepath.Dir(path), ".dev-task-"+rand.Text()+".tmp")
 	file, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0666)
 	if err != nil {
@@ -43,10 +52,7 @@ func WriteJSON(path string, value any) error {
 	defer os.Remove(name)
 	defer file.Close()
 
-	encoder := json.NewEncoder(file)
-	encoder.SetEscapeHTML(false)
-	encoder.SetIndent("", "  ")
-	if err := encoder.Encode(value); err != nil {
+	if err := write(file); err != nil {
 		return err
 	}
 	if err := file.Sync(); err != nil {

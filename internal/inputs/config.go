@@ -47,7 +47,7 @@ func ReadConfig(project Project, warn func(string)) (ConfigDocument, error) {
 	}
 	value, err := storage.DecodeJSON[any](text)
 	if err != nil {
-		return ConfigDocument{}, jsonError(text, err)
+		return ConfigDocument{}, storage.JSONError(text, err)
 	}
 	if raw, ok := value.(map[string]any); ok && warn != nil {
 		if _, present := raw["repo"]; present {

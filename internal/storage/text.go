@@ -7,6 +7,14 @@ import (
 	"unicode/utf8"
 )
 
+// WriteText replaces a UTF-8 document atomically.
+func WriteText(path, text string) error {
+	return writeAtomic(path, func(file *os.File) error {
+		_, err := file.WriteString(text)
+		return err
+	})
+}
+
 // ReadText reads UTF-8 and normalizes line endings like Python's read_text.
 func ReadText(path string) (string, error) {
 	data, err := os.ReadFile(path)

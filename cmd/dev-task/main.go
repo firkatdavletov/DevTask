@@ -10,6 +10,7 @@ import (
 
 	"github.com/firkatdavletov/DevTask/internal/processes"
 	"github.com/firkatdavletov/DevTask/internal/progress"
+	"github.com/firkatdavletov/DevTask/internal/reports"
 )
 
 const previewUnavailable = "Go preview does not implement commands yet"
@@ -37,9 +38,33 @@ func run(ctx context.Context, argv []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	renderer := progress.NewRenderer(stdout, progress.TerminalOptions(stdout))
-	defer renderer.Close()
-	ctx = progress.WithObserver(ctx, args.command, renderer.Handle)
-	_, err = prepareInvocation(ctx, processes.Local{}, args)
+	var reportPath string
+	ctx = progress.WithObserver(ctx, args.command, func(event progress.Event) {
+		if event.Kind == "report" && event.Status == "updated" {
+			reportPath, _ = event.Details["report_path"].(string)
+		}
+		renderer.Handle(event)
+	})
+	defer func() {
+		renderer.Close()
+		if reportPath == "" {
+			return
+		}
+		report, err := os.ReadFile(reportPath)
+		if err != nil {
+			fmt.Fprintf(stderr, "dev-task: Не удалось прочитать отчёт %s: %s\n", reportPath, err)
+			return
+		}
+		_, _ = stdout.Write(report)
+	}()
+	call, err := prepareInvocation(ctx, processes.Local{}, args)
+	if err == nil {
+		if args.command == "report" {
+			err = reports.Refresh(ctx, call.RunDir, true)
+		} else {
+			err = errors.New(previewUnavailable)
+		}
+	}
 	renderer.Close()
 	if errors.Is(ctx.Err(), context.Canceled) {
 		if args.command == "review" {
@@ -50,7 +75,7 @@ func run(ctx context.Context, argv []string, stdout, stderr io.Writer) int {
 		return 130
 	}
 	if err == nil {
-		err = errors.New(previewUnavailable)
+		return 0
 	}
 	fmt.Fprintln(stderr, "dev-task:", err)
 	return 1
