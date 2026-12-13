@@ -33,10 +33,28 @@ func Refresh(ctx context.Context, runDir string, announce bool) error {
 	if state == nil {
 		return errors.New("Состояние должно быть JSON-объектом.")
 	}
-	_, err = progress.Step(ctx, "Формирование отчёта", func(ctx context.Context) (bool, error) {
+	return update(ctx, state, runDir, announce, nil)
+}
+
+// Update uses the live cycle, which can be newer than state.json. The caller
+// owns checkpoint writes, including the task usage summary.
+func Update(ctx context.Context, runDir string, saved map[string]any) error {
+	data, err := json.Marshal(saved)
+	if err != nil {
+		return err
+	}
+	var fields object
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	return update(ctx, fields, runDir, false, saved)
+}
+
+func update(ctx context.Context, state object, runDir string, announce bool, saved map[string]any) error {
+	_, err := progress.Step(ctx, "Формирование отчёта", func(ctx context.Context) (bool, error) {
 		branchReview := state.text("mode") == "branch_review"
 		reportPath := filepath.Join(runDir, "report.md")
-		tokens, err := rebuild(ctx, state, runDir, reportPath, branchReview)
+		tokens, err := rebuild(ctx, state, runDir, reportPath, branchReview, saved)
 		if err != nil {
 			return false, err
 		}
@@ -51,7 +69,7 @@ func Refresh(ctx context.Context, runDir string, announce bool) error {
 	return err
 }
 
-func rebuild(ctx context.Context, state object, runDir, reportPath string, branchReview bool) (tokenUsage, error) {
+func rebuild(ctx context.Context, state object, runDir, reportPath string, branchReview bool, saved map[string]any) (tokenUsage, error) {
 	if !branchReview {
 		lock, err := usageLock(ctx, runDir)
 		if err != nil {
@@ -80,7 +98,13 @@ func rebuild(ctx context.Context, state object, runDir, reportPath string, branc
 	if err := storage.WriteJSON(filepath.Join(runDir, "report.json"), document); err != nil {
 		return tokenUsage{}, err
 	}
-	return total.Tokens, storage.WriteText(reportPath, markdown)
+	if err := storage.WriteText(reportPath, markdown); err != nil {
+		return tokenUsage{}, err
+	}
+	if !branchReview && saved != nil {
+		saved["usage"] = map[string]any{"total": total, "stages": document["stages"]}
+	}
+	return total.Tokens, nil
 }
 
 func usageLock(ctx context.Context, runDir string) (*os.File, error) {

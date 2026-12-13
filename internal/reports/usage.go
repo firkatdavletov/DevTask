@@ -27,7 +27,7 @@ func addCount(total **big.Int, count *big.Int) {
 	(*total).Add(*total, count)
 }
 
-func eventUsage(path string, status any) (tokenUsage, any) {
+func EventUsage(path string, status any) (tokenUsage, any) {
 	var tokens tokenUsage
 	var sessionID any
 	var started, completed, usageTurns int

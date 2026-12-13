@@ -144,7 +144,7 @@ func recoverSession(directory string) session {
 	events := filepath.Join(directory, "events.jsonl")
 	record["events_log"] = raw(events)
 	record["stderr_log"] = raw(filepath.Join(directory, "codex.stderr.log"))
-	tokens, sessionID := eventUsage(events, decode[any](record["status"]))
+	tokens, sessionID := EventUsage(events, decode[any](record["status"]))
 	if truthy(sessionID) {
 		record["session_id"] = raw(sessionID)
 	} else {

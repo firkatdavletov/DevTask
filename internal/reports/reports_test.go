@@ -23,21 +23,21 @@ func TestEventUsage(t *testing.T) {
 	for _, test := range []struct{ status, want string }{
 		{"implemented", "complete"}, {"timed_out", "partial"}, {"running", "partial"}, {"interrupted", "partial"},
 	} {
-		got, id := eventUsage(path, test.status)
+		got, id := EventUsage(path, test.status)
 		if id != "thread" || got.Status != test.want || got.Total.String() != "18446744073709551636" ||
 			got.Cached.String() != "7" {
-			t.Errorf("eventUsage(%q) = %+v, %v", test.status, got, id)
+			t.Errorf("EventUsage(%q) = %+v, %v", test.status, got, id)
 		}
 	}
 	writeTestFile(t, path, log+`{"type":"turn.completed","usage":{"input_tokens":9.0,"output_tokens":true,"cached_input_tokens":-1}}
 {"type":"turn.started"}
 {truncated
 `)
-	got, _ := eventUsage(path, "implemented")
+	got, _ := EventUsage(path, "implemented")
 	if got.Status != "partial" || got.Total.String() != "18446744073709551636" || got.Cached.String() != "7" {
 		t.Fatalf("invalid or incomplete events changed known usage: %+v", got)
 	}
-	got, _ = eventUsage(path+".absent", "implemented")
+	got, _ = EventUsage(path+".absent", "implemented")
 	if got.Status != "unknown" || got.Total != nil {
 		t.Fatalf("missing events have known usage: %+v", got)
 	}

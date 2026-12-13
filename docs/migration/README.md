@@ -172,6 +172,20 @@ Port stage-specific arguments, prompts, sandboxes, result schemas and validation
 
 **Acceptance** Fake-session differential tests cover successful and malformed results, unavailable usage, timeout, interruption, and the resulting persisted artifacts. Planning and coding use distinct sessions.
 
+**Status** Complete for individual sessions. `internal/codex.Client.Launch` checks the worktree and runs a fresh `codex exec` with the saved model and effort. Planning, review and commit subjects use the read-only sandbox. Coding and both repair stages use workspace-write. Coding rejects the last accepted planning session ID. The caller supplies the card and any prepared evidence, owns checkpoint writes, and decides how to handle blocked results. CLI workflow integration remains in subtasks 9–14.
+
+Each session saves the prompt, schema, event and stderr logs, and usage record. Go reads subscription limits through a separate `app-server` before and after execution. The protocol requests account metadata only. Missing limits and the ten-second snapshot timeout are nonfatal. Finalization accounts for partial tokens and refreshes the reports from the live state even after a failed or interrupted execution.
+
+The differential probe uses the Python stages to capture reference prompts and contracts. It compares fake calls, progress events, results, state changes and saved files. JSON objects are compared by value. The timeout diagnostic uses the configured seconds in Go. Python can report the remaining fraction after sending stdin, so the comparison normalizes that duration.
+
+```sh
+go build -o build/dev-task-codex-probe ./internal/codex/testdata/probe
+DEV_TASK_CODEX_PROBE="$PWD/build/dev-task-codex-probe" \
+  python3 -m unittest discover -s tests -p test_codex_differential.py -v
+```
+
+Verification on macOS arm64 with Python 3.12.16 and Go 1.27.4 passed all 221 Python reference tests and all 40 differential tests with the Go binaries enabled. The seven new session tests cover all six stages, invalid and missing results, unavailable usage, subscription timeouts, repeated session IDs, exec timeouts and SIGINT. Go tests, vet, race checks for Codex, processes and reports, and Linux amd64 cross-builds of the CLI and session probe passed.
+
 ### 9. Deliver standalone branch review
 
 **Prerequisite** Subtask 8.

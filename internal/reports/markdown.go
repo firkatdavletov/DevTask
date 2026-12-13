@@ -144,15 +144,18 @@ func limitSection(out *strings.Builder, label string, summary usageSummary) {
 	out.WriteByte('\n')
 }
 
-func sessionSection(out *strings.Builder, runDir string, session session) error {
-	record := session.fields
-	var label string
+func StageLabel(key string) string {
 	for _, stage := range stages {
-		if record.text("stage") == stage.key {
-			label = stage.label
-			break
+		if key == stage.key {
+			return stage.label
 		}
 	}
+	return ""
+}
+
+func sessionSection(out *strings.Builder, runDir string, session session) error {
+	record := session.fields
+	label := StageLabel(record.text("stage"))
 	if label == "" {
 		return fmt.Errorf("Неизвестный этап сессии: %s", record.text("stage"))
 	}

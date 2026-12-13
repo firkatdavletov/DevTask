@@ -186,7 +186,7 @@ func run(ctx context.Context, cmd *exec.Cmd, pipes commandPipes, timeout time.Du
 		}
 		return 0, err
 	case <-ctx.Done():
-		stopGroup(processID)
+		stopGroup(processID, terminationGrace)
 		// An escaped descendant may still hold a copy of a pipe.
 		for _, pipe := range pipes {
 			pipe.parent.Close()
@@ -196,13 +196,13 @@ func run(ctx context.Context, cmd *exec.Cmd, pipes commandPipes, timeout time.Du
 	}
 }
 
-func stopGroup(pid int) {
+func stopGroup(pid int, grace time.Duration) {
 	if err := syscall.Kill(-pid, syscall.SIGTERM); errors.Is(err, syscall.ESRCH) {
 		return
 	}
 	tick := time.NewTicker(20 * time.Millisecond)
 	defer tick.Stop()
-	deadline := time.NewTimer(terminationGrace)
+	deadline := time.NewTimer(grace)
 	defer deadline.Stop()
 	for {
 		select {
