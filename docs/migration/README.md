@@ -196,6 +196,20 @@ Port remote-ref fetching, merge-base selection, detached worktree handling, revi
 
 **Acceptance** Differential tests cover empty diffs, blocking and nonblocking findings, interruption, and clean and modified worktree cleanup. Exit codes and saved review artifacts match Python.
 
+**Status** Complete. The Go command `review <branch> --base <base>` fetches both remote tips into private refs and compares the head with their unique merge base. It shares a repository slot and Git write locks with Python. The original checkout, tracking refs and `FETCH_HEAD` stay intact.
+
+An empty diff succeeds without creating a worktree or starting Codex. Otherwise the command runs one read-only review in a detached worktree. P0–P2 findings and blocked reviews exit 1 without repairs. P3 findings are informational. SIGINT exits 130 unless the final snapshot reveals a mutation, which takes precedence and exits 1. Cleanup removes the temporary refs and clean worktree. It retains a worktree with changed files, ignored output, a moved HEAD or an attached branch.
+
+The run directory under `runs_root/<repo-key>/reviews/<id>` holds the diff, review context, session files, state and reports. The comparisons check the in-progress checkpoint, final artifacts, CLI output, command order and Git state. They normalize generated paths, IDs, timestamps and the timeout duration described in subtask 8.
+
+```sh
+go build -o build/dev-task-go ./cmd/dev-task
+DEV_TASK_GO_BINARY="$PWD/build/dev-task-go" \
+  python3 -m unittest discover -s tests -p test_branch_review_differential.py -v
+```
+
+Verification on macOS arm64 with Python 3.12.16 and Go 1.27.4 passed all 221 Python reference tests and all 49 differential tests, including nine new branch review comparisons. Go tests, race detection, vet and a Linux amd64 cross-build of the CLI passed. The Python suite used Git from the installed Command Line Tools because the system shim looked for a missing Xcode installation.
+
 ### 10. Port setup, planning, and coding
 
 **Prerequisite** Subtask 8.

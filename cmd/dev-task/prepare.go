@@ -15,14 +15,13 @@ import (
 )
 
 type invocation struct {
-	Args          arguments
-	Config        inputs.Config
-	Card          inputs.Card
-	Environment   inputs.Environment
-	Profile       *inputs.Profile
-	ReviewProfile *inputs.AgentProfile
-	RunDir        string
-	State         state.Data
+	Args        arguments
+	Config      inputs.Config
+	Card        inputs.Card
+	Environment inputs.Environment
+	Profile     *inputs.Profile
+	RunDir      string
+	State       state.Data
 }
 
 func prepareInvocation(ctx context.Context, runner processes.Runner, args arguments) (invocation, error) {
@@ -37,6 +36,9 @@ func prepareInvocation(ctx context.Context, runner processes.Runner, args argume
 	})
 	if err != nil {
 		return invocation{}, err
+	}
+	if args.command == "review" && args.card == "" {
+		return invocation{}, fmt.Errorf("review требует ReviewRequest с branch и base.")
 	}
 	doc, err := inputs.ReadConfig(project, func(message string) {
 		progress.Emit(ctx, progress.Event{Kind: "warning", Message: message, Details: map[string]any{"field": "repo"}})
@@ -55,19 +57,6 @@ func prepareInvocation(ctx context.Context, runner processes.Runner, args argume
 	}
 	call := invocation{Args: args, Config: config, Environment: config.Environment(os.Environ())}
 	if args.command == "review" {
-		profile, err := config.ResolveReviewProfile()
-		if err == nil {
-			err = call.Environment.CheckTools(cwd, "git", config.CodexBin)
-		}
-		if err == nil {
-			err = call.Environment.ValidateReviewRefs(ctx, runner, config, args.card, args.base)
-		}
-		if err != nil {
-			// The complete review step is migrated with branch review.
-			_, err = progress.Step(ctx, "Review удалённой ветки", func(context.Context) (bool, error) { return false, err })
-			return invocation{}, err
-		}
-		call.ReviewProfile = &profile
 		return call, nil
 	}
 	cardPath, err := inputs.ResolveCardPath(cwd, args.card, args.command == "run", config)

@@ -143,7 +143,7 @@ func (s session) track(ctx context.Context, c Client, cfg inputs.Config, saved s
 		result, err = s.execute(ctx, c.Runner, record, saved)
 	}
 	if err != nil {
-		record["status"], record["error"] = failure(err, s.command.Args, cfg.CodexTimeoutSeconds)
+		err = s.recordFailure(record, err)
 	} else {
 		record["status"] = result["status"]
 	}
@@ -161,7 +161,7 @@ func (s session) finish(ctx context.Context, c Client, cfg inputs.Config, saved 
 	}
 	after, err := c.snapshot(ctx, cfg, s.command.Dir, filepath.Join(s.dir, "limits-after.stderr.log"), "после")
 	if err != nil {
-		record["status"], record["error"] = failure(err, s.command.Args, cfg.CodexTimeoutSeconds)
+		err = s.recordFailure(record, err)
 		ctx = context.WithoutCancel(ctx)
 	} else {
 		record["limits_after"] = after
@@ -224,24 +224,37 @@ func (s session) execute(ctx context.Context, runner processes.Runner, record ob
 
 type decodeError struct{ error }
 
-// Preserve the exception names used by existing usage.json and Markdown reports.
-func failure(err error, args []string, timeout int64) (string, string) {
+type sessionError struct {
+	cause   error
+	message string
+}
+
+func (e *sessionError) Error() string { return e.message }
+func (e *sessionError) Unwrap() error { return e.cause }
+
+// usage.json includes the exception name. The review checkpoint and CLI
+// display only its message, while callers can still inspect the cause.
+func (s session) recordFailure(record object, err error) error {
+	status, kind := "failed", "TaskError"
 	var syntax *decodeError
 	var path *os.PathError
 	switch {
 	case errors.Is(err, context.Canceled):
-		return "interrupted", "KeyboardInterrupt: "
+		record["status"], record["error"] = "interrupted", "KeyboardInterrupt: "
+		return err
 	case errors.Is(err, context.DeadlineExceeded):
-		parts := make([]string, len(args))
-		for i, arg := range args {
+		status, kind = "timed_out", "TimeoutExpired"
+		parts := make([]string, len(s.command.Args))
+		for i, arg := range s.command.Args {
 			parts[i] = repr(arg)
 		}
-		return "timed_out", fmt.Sprintf("TimeoutExpired: Command '[%s]' timed out after %d seconds", strings.Join(parts, ", "), timeout)
+		err = &sessionError{err, fmt.Sprintf("Command '[%s]' timed out after %d seconds", strings.Join(parts, ", "), s.logs.Timeout/time.Second)}
 	case errors.As(err, &syntax):
-		return "failed", "JSONDecodeError: " + err.Error()
+		kind = "JSONDecodeError"
 	case errors.As(err, &path) && errors.Is(err, os.ErrNotExist):
-		return "failed", "FileNotFoundError: [Errno 2] No such file or directory: " + repr(path.Path)
-	default:
-		return "failed", "TaskError: " + err.Error()
+		kind = "FileNotFoundError"
+		err = &sessionError{err, "[Errno 2] No such file or directory: " + repr(path.Path)}
 	}
+	record["status"], record["error"] = status, kind+": "+err.Error()
+	return err
 }

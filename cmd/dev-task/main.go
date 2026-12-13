@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 
+	"github.com/firkatdavletov/DevTask/internal/branchreview"
 	"github.com/firkatdavletov/DevTask/internal/processes"
 	"github.com/firkatdavletov/DevTask/internal/progress"
 	"github.com/firkatdavletov/DevTask/internal/reports"
@@ -57,16 +58,25 @@ func run(ctx context.Context, argv []string, stdout, stderr io.Writer) int {
 		}
 		_, _ = stdout.Write(report)
 	}()
-	call, err := prepareInvocation(ctx, processes.Local{}, args)
+	runner := processes.Local{}
+	call, err := prepareInvocation(ctx, runner, args)
 	if err == nil {
-		if args.command == "report" {
+		switch args.command {
+		case "report":
 			err = reports.Refresh(ctx, call.RunDir, true)
-		} else {
+		case "review":
+			err = branchreview.Run(ctx, runner, call.Config, call.Environment, args.card, args.base)
+		default:
 			err = errors.New(previewUnavailable)
 		}
 	}
 	renderer.Close()
-	if errors.Is(ctx.Err(), context.Canceled) {
+	interrupted := errors.Is(ctx.Err(), context.Canceled)
+	if args.command == "review" && err != nil {
+		// The final snapshot can reveal a worktree mutation even after SIGINT.
+		interrupted = errors.Is(err, context.Canceled)
+	}
+	if interrupted {
 		if args.command == "review" {
 			fmt.Fprintln(stdout, "Остановлено. Результаты review сохранены.")
 		} else {
