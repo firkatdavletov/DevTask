@@ -15,16 +15,6 @@ from test_workflow import REAL_GIT
 
 RUN = "runs/<repo-key>/DEMO-1/"
 LIMIT = "JDK unavailable in the agent sandbox"
-BOUNDARY = "dev-task: Обязательные проверки пройдены и сохранены. Review задачи пока недоступно в Go; продолжите через Python dev-task run.\n"
-
-# Stop the reference after it saves verification. Review is a later subtask.
-PYTHON_STAGES = (sys.executable, "-c", f"""
-import sys
-sys.path.insert(0, {str(Path(__file__).resolve().parents[1])!r})
-from dev_task import cli, workflow
-workflow.review_with_fixes = lambda *args, **kwargs: None
-raise SystemExit(cli.main())
-""")
 
 DRIVER = """
 import json, os, subprocess, sys
@@ -44,6 +34,8 @@ for i, (previous, env, flags, code, edit) in enumerate(earlier, 1):
     elif edit == "card":
         with (root / "card.md").open("a") as card:
             card.write("New criteria.\\n")
+    elif edit == "source":
+        Path(saved["worktree"], "app", "extra.txt").write_text("manual improvement\\n")
     elif edit == "commit":
         git = [os.environ["REAL_GIT"], "-C", saved["worktree"]]
         subprocess.run([*git, "commit", "-m", "Candidate"], check=True, capture_output=True)
@@ -115,6 +107,7 @@ result_path.write_text""")
 class RunComparison(unittest.TestCase):
     maxDiff = 2500
     prepare_fixture = staticmethod(fixture)
+    run_flags = ()
 
     @property
     def go(self):
@@ -186,38 +179,25 @@ class RunComparison(unittest.TestCase):
                     value["index"] = "<index>"
                 value = without_timing(value)
             if name in ("stdout", RUN + "report.md") or name.endswith(".stdout"):
-                value = re.sub(rb"(?m)^(" + "Профиль: ".encode() + rb")(\{[^\n]*\})$",
+                # Reports render JSON using the key order in each implementation's state.
+                value = re.sub(rb"(?m)^(" + "Профиль: ".encode() + rb"|- [^\n]+/review-\d+: )(\{[^\n]*\}|\[[^\n]*\])$",
                                lambda m: m[1] + json.dumps(json.loads(m[2]), sort_keys=True, ensure_ascii=False).encode(),
                                value)
                 value = PROGRESS_DURATION.sub(rb"\1 <elapsed>", value)
-                value = b"".join(line for line in value.splitlines(keepends=True) if not line.startswith(
-                    ("Готово локально. Worktree: ".encode(), "Состояние и логи: ".encode())))
-            if name == "stderr" or name.endswith(".stderr"):
-                value = value.removesuffix(BOUNDARY.encode())
             normalized[key] = value
         return normalized, observed["stderr"].decode()
 
     def compare(self, *, outcome=1, phase="prepared", flags=(), earlier=(), env=None, complexity="medium",
                 timeout=10, empty_setup=False, **fixture_options):
-        args = (*INPUT_ARGS, "--local-only")
+        args = (*INPUT_ARGS, "--local-only", *self.run_flags)
         options = dict(complexity=complexity, timeout=timeout, empty_setup=empty_setup, **fixture_options)
-        reference_steps = [(PYTHON_STAGES, item, overrides, 0 if code == "verified" else code, edit)
+        reference_steps = [(PYTHON_CLI, item, overrides, code, edit)
                            for item, overrides, code, edit in earlier]
-        candidate_steps = [(self.go, item, overrides, 1 if code == "verified" else code, edit)
+        candidate_steps = [(self.go, item, overrides, code, edit)
                            for item, overrides, code, edit in earlier]
-        reference, _ = self.launch(PYTHON_STAGES, args, reference_steps, env or {}, flags, **options)
+        reference, _ = self.launch(PYTHON_CLI, args, reference_steps, env or {}, flags, **options)
         candidate, stderr = self.launch(self.go, args, candidate_steps, env or {}, flags, **options)
         self.assertEqual(candidate["exit code"], outcome, stderr)
-        if phase == "verified":
-            self.assertEqual(stderr, BOUNDARY)
-            self.assertEqual(reference["exit code"], 0)
-            reference["exit code"] = outcome
-            calls = reference["calls"].splitlines(keepends=True)
-            # Python's final --local-only result asserts the worktree after verification.
-            self.assertEqual([json.loads(call)[1:] for call in calls[-3:]], [
-                ["git", "rev-parse", "--show-toplevel"], ["git", "branch", "--show-current"], ["git", "rev-parse", "HEAD"],
-            ])
-            reference["calls"] = b"".join(calls[:-3])
         self.assertEqual(reference.keys(), candidate.keys())
         for key in reference:
             self.assertEqual(reference[key], candidate[key], key)
@@ -228,8 +208,10 @@ class RunComparison(unittest.TestCase):
 
 @unittest.skipUnless(os.getenv("DEV_TASK_GO_BINARY"), "set DEV_TASK_GO_BINARY for run parity")
 class RunDifferentialTest(RunComparison):
+    run_flags = ("--skip-review",)
+
     def test_setup_failure_retries_setup_before_any_agent(self):
-        result = self.compare(phase="verified", earlier=[({"FAIL_SETUP": "1"}, [], 1, None)])
+        result = self.compare(outcome=0, phase="verified", earlier=[({"FAIL_SETUP": "1"}, [], 1, None)])
         saved = result["runs/step-1.json"]
         self.assertFalse(saved["setup_completed"])
         self.assertFalse(saved["coding_started"])
@@ -244,7 +226,7 @@ class RunDifferentialTest(RunComparison):
             ({"INTERRUPT_STAGE": "planning"}, "interrupted", 130),
         ):
             with self.subTest(status=status):
-                result = self.compare(phase="verified", earlier=[(flags, [], code, None)],
+                result = self.compare(outcome=0, phase="verified", earlier=[(flags, [], code, None)],
                                       timeout=1 if status == "timed_out" else 10)
                 saved = result["runs/step-1.json"]
                 self.assertTrue(saved["setup_completed"])
@@ -253,7 +235,7 @@ class RunDifferentialTest(RunComparison):
                 self.assertNotIn(RUN + "attempt-2/setup.json", result)
 
     def test_coding_failure_keeps_plan_and_setup_and_reuses_them(self):
-        result = self.compare(phase="verified", earlier=[(
+        result = self.compare(outcome=0, phase="verified", earlier=[(
             {"FAIL_STAGE": "coding", "PARTIAL_USAGE": "1"}, [], 1, None)])
         saved, failed = result[RUN + "state.json"], result["runs/step-1.json"]
         self.assertTrue(failed["coding_started"])
@@ -264,7 +246,7 @@ class RunDifferentialTest(RunComparison):
         self.assertNotIn("last_error", saved)
 
     def test_coding_blockers_and_verification_limits_are_distinct(self):
-        result = self.compare(phase="verified", earlier=[({"CODEX_BEHAVIOR": "blocked"}, [], 1, None)])
+        result = self.compare(outcome=0, phase="verified", earlier=[({"CODEX_BEHAVIOR": "blocked"}, [], 1, None)])
         blocked = result["runs/step-1.json"]
         self.assertEqual(blocked["result"]["status"], "needs_input")
         self.assertEqual(blocked["result"]["blockers"], ["Какой API использовать?"])
@@ -290,7 +272,7 @@ class RunDifferentialTest(RunComparison):
         self.assertNotIn("codex-calls.jsonl", result)
 
     def test_profile_skips_planning_with_no_setup_commands(self):
-        result = self.compare(phase="verified", complexity="trivial", empty_setup=True)
+        result = self.compare(outcome=0, phase="verified", complexity="trivial", empty_setup=True)
         saved = result[RUN + "state.json"]
         self.assertTrue(saved["setup_completed"])
         self.assertEqual(saved["planning_skip_reason"], "профиль сложности")
@@ -303,7 +285,7 @@ class RunDifferentialTest(RunComparison):
         self.assertEqual(result[RUN + "attempt-1/planning-1/planning.json"]["status"], "failed")
 
     def test_saved_planning_skip_and_rerun_after_card_change(self):
-        result = self.compare(phase="verified", flags=("--rerun",), earlier=[
+        result = self.compare(outcome=0, phase="verified", flags=("--rerun",), earlier=[
             ({"FAIL_STAGE": "coding"}, ["--skip-planning"], 1, None),
             ({"FAIL_STAGE": "coding"}, [], 1, "card"),
         ])
@@ -315,13 +297,13 @@ class RunDifferentialTest(RunComparison):
     def test_go_and_python_resume_the_same_plan_and_worktree(self):
         args = (*INPUT_ARGS, "--local-only", "--skip-review")
         options = dict(complexity="medium", timeout=10, empty_setup=False)
-        for earlier, command, expected_code in (
-            ([(PYTHON_STAGES, {"FAIL_STAGE": "coding"}, [], 1, None)], self.go, 1),
-            ([(self.go, {}, [], 1, None)], PYTHON_CLI, 0),
+        for earlier, command in (
+            ([(PYTHON_CLI, {"FAIL_STAGE": "coding"}, [], 1, None)], self.go),
+            ([(self.go, {}, [], 0, None)], PYTHON_CLI),
         ):
             with self.subTest(command=command):
                 result, stderr = self.launch(command, args, earlier, {}, **options)
-                self.assertEqual(result["exit code"], expected_code, stderr)
+                self.assertEqual(result["exit code"], 0, stderr)
                 saved, previous = result[RUN + "state.json"], result["runs/step-1.json"]
                 self.assertEqual(saved["phase"], "verified")
                 self.assertEqual(saved["plan_path"], previous["plan_path"])

@@ -20,7 +20,7 @@ import (
 	"github.com/firkatdavletov/DevTask/internal/storage"
 )
 
-func (r taskRun) assertCheckRepairScope(ctx context.Context, worktree string) error {
+func (r taskRun) assertTaskScope(ctx context.Context, worktree string) error {
 	paths, err := r.repo.TaskChangedPaths(ctx, worktree, r.saved)
 	if err != nil {
 		return err
@@ -33,7 +33,7 @@ func (r taskRun) repairCandidateUnchanged(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if err := r.assertCheckRepairScope(ctx, worktree); err != nil {
+	if err := r.assertTaskScope(ctx, worktree); err != nil {
 		return false, err
 	}
 	if _, err := r.repo.Git(ctx, worktree, "add", "--all"); err != nil {
@@ -46,7 +46,7 @@ func (r taskRun) repairCandidateUnchanged(ctx context.Context) (bool, error) {
 		dir, _ := last["directory"].(string)
 		previous = filepath.Join(dir, "current.diff")
 	}
-	diff, err := r.checkRepairDiff(ctx, worktree)
+	diff, err := r.taskDiff(ctx, worktree)
 	if err != nil || previous == "" || !storage.IsFile(previous) {
 		return false, err
 	}
@@ -54,14 +54,14 @@ func (r taskRun) repairCandidateUnchanged(ctx context.Context) (bool, error) {
 	return err == nil && before == diff, err
 }
 
-func (r taskRun) checkRepairDiff(ctx context.Context, worktree string) (string, error) {
+func (r taskRun) taskDiff(ctx context.Context, worktree string) (string, error) {
 	base, _ := r.saved["base_sha"].(string)
 	diff, err := r.repo.CaptureGit(ctx, worktree, false, "diff", "--binary", "--no-renames", base)
 	return diff.Stdout, err
 }
 
 func (r taskRun) writeCheckFailure(ctx context.Context, worktree, dir string, failure []commandResult) (json.RawMessage, error) {
-	diff, err := r.checkRepairDiff(ctx, worktree)
+	diff, err := r.taskDiff(ctx, worktree)
 	if err != nil {
 		return nil, err
 	}
@@ -91,10 +91,10 @@ func (r taskRun) fixChecks(ctx context.Context, attempt string) (err error) {
 	if err != nil {
 		return err
 	}
-	if err := r.assertCheckRepairScope(ctx, worktree); err != nil {
+	if err := r.assertTaskScope(ctx, worktree); err != nil {
 		return err
 	}
-	count, err := checkRepairCount(r.saved["check_fix_attempts"])
+	count, err := repairCount(r.saved, "check_fix_attempts")
 	if err != nil {
 		return err
 	}
@@ -153,7 +153,7 @@ func (r taskRun) fixChecks(ctx context.Context, attempt string) (err error) {
 	if err != nil {
 		return err
 	}
-	if err := r.assertCheckRepairScope(ctx, worktree); err != nil {
+	if err := r.assertTaskScope(ctx, worktree); err != nil {
 		return err
 	}
 	original, _ := r.saved["result"].(map[string]any)
@@ -184,8 +184,8 @@ func (r taskRun) saveCheckFix(dir string, record map[string]any, started time.Ti
 	return r.saved.Save(r.statePath)
 }
 
-func checkRepairCount(value any) (int64, error) {
-	switch n := value.(type) {
+func repairCount(saved map[string]any, key string) (int64, error) {
+	switch n := saved[key].(type) {
 	case nil:
 		return 0, nil
 	case int:
@@ -197,7 +197,7 @@ func checkRepairCount(value any) (int64, error) {
 			return count, nil
 		}
 	}
-	return 0, errors.New("Некорректное поле check_fix_attempts.")
+	return 0, fmt.Errorf("Некорректное поле %s.", key)
 }
 
 func checkFailureEvidence(value any) ([]commandResult, error) {

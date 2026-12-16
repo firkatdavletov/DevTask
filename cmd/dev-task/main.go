@@ -70,7 +70,7 @@ func run(ctx context.Context, argv []string, stdout, stderr io.Writer) int {
 		case "run":
 			err = workflow.Run(ctx, runner, call.Config, call.Environment, call.Card, call.RunDir, workflow.Options{
 				Rerun: args.rerun, ContinuePR: args.continuePR,
-				SkipPlanning: args.skipPlanning, SkipReview: args.skipReview,
+				SkipPlanning: args.skipPlanning, SkipReview: args.skipReview, LocalOnly: args.localOnly,
 			})
 		case "publish":
 			err = previewPublish(ctx, runner, call)

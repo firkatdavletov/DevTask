@@ -1,4 +1,4 @@
-// Package workflow orchestrates task setup, planning, implementation, and checks.
+// Package workflow orchestrates task setup, planning, implementation, checks, and review.
 package workflow
 
 import (
@@ -19,10 +19,10 @@ import (
 )
 
 type Options struct {
-	Rerun, ContinuePR, SkipPlanning, SkipReview bool
+	Rerun, ContinuePR, SkipPlanning, SkipReview, LocalOnly bool
 }
 
-var errReviewPending = errors.New("Обязательные проверки пройдены и сохранены. Review задачи пока недоступно в Go; продолжите через Python dev-task run.")
+var errPublicationPending = errors.New("Локальный цикл завершён. Публикация пока недоступна в Go; продолжите через Python dev-task publish.")
 
 type taskRun struct {
 	config         inputs.Config
@@ -93,8 +93,10 @@ func Run(ctx context.Context, runner codex.Runner, cfg inputs.Config, env inputs
 		return storage.FormatPathError(err)
 	case ctx.Err() != nil:
 		return ctx.Err()
+	case !options.LocalOnly:
+		return errPublicationPending
 	default:
-		return errReviewPending
+		return nil
 	}
 }
 
@@ -169,13 +171,30 @@ func (r taskRun) runCycle(ctx context.Context, profile inputs.Profile, options O
 		return err
 	}
 	if r.saved["pending_review_fix"] == true {
-		return errors.New("Незавершённое исправление review. Продолжите через Python dev-task run.")
+		if err := r.fixReview(ctx, attempt); err != nil {
+			return err
+		}
 	}
 	commit, _ := r.saved["commit_sha"].(string)
 	if err := r.verifyWithFixes(ctx, attempt, commit == ""); err != nil {
 		return err
 	}
-	return r.saved.Save(r.statePath)
+	if err := r.saved.Save(r.statePath); err != nil {
+		return err
+	}
+	if err := r.reviewWithFixes(ctx, attempt, commit == ""); err != nil {
+		return err
+	}
+	if err := r.saved.Save(r.statePath); err != nil {
+		return err
+	}
+	if options.LocalOnly {
+		progress.Emit(ctx, progress.Event{Message: fmt.Sprintf("Готово локально. Worktree: %s", r.saved["worktree"])})
+		progress.Emit(ctx, progress.Event{Message: "Состояние и логи: " + r.dir})
+		_, err := r.repo.AssertWorktree(ctx, r.saved)
+		return err
+	}
+	return nil
 }
 
 func (r taskRun) implement(ctx context.Context, dir string, failure []commandResult) (map[string]any, error) {
