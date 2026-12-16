@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -19,12 +20,16 @@ func TestReviewReuseRequiresApprovalOfTheCheckedTree(t *testing.T) {
 		{name: "already committed", tree: "checked", priority: "P3", commit: "commit", want: "committed"},
 		{name: "stale tree", tree: "old", priority: "P3"},
 		{name: "blocking result", tree: "checked", priority: "P2"},
+		{name: "invalid finding priority", tree: "checked", priority: "P4"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			saved := state.Data{
 				"phase": "verified", "checked_tree": "checked", "reviewed_tree": test.tree, "commit_sha": test.commit,
 				"review_result": map[string]any{
-					"status": "reviewed", "findings": []any{map[string]any{"priority": test.priority}},
+					"status": "reviewed", "summary": "Review", "blockers": []any{},
+					"findings": []any{map[string]any{
+						"priority": test.priority, "file": "app/name.txt", "line": json.Number("1"), "explanation": "Finding",
+					}},
 				},
 			}
 			r := taskRun{saved: saved}

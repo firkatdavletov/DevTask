@@ -37,10 +37,12 @@ func (r taskRun) review(ctx context.Context, attempt string, allowSessions bool)
 	}
 	for {
 		checkedTree, _ := r.saved["checked_tree"].(string)
+		matchesApproval := checkedTree != "" && r.saved["reviewed_tree"] == checkedTree
+		matchesReview := checkedTree != "" && r.saved["review_tree"] == checkedTree
 		result, _ := r.saved["review_result"].(map[string]any)
-		reviewed := result["status"] == "reviewed"
+		reviewed := (matchesApproval || matchesReview) && result["status"] == "reviewed" && codex.ValidateReview(result) == nil
 		blocking := reviewed && len(codex.BlockingFindings(result)) != 0
-		if checkedTree != "" && r.saved["reviewed_tree"] == checkedTree && reviewed && !blocking {
+		if matchesApproval && reviewed && !blocking {
 			r.saved["phase"] = "reviewed"
 			if commit, _ := r.saved["commit_sha"].(string); commit != "" {
 				r.saved["phase"] = "committed"
@@ -51,7 +53,7 @@ func (r taskRun) review(ctx context.Context, attempt string, allowSessions bool)
 			return errors.New("Нет актуального успешного review проверенного кода. До коммита выполните run; " +
 				"для старого коммита завершите публикацию вручную.")
 		}
-		if checkedTree != "" && r.saved["review_tree"] == checkedTree && blocking {
+		if matchesReview && blocking {
 			if err := r.fixReview(ctx, attempt); err != nil {
 				return err
 			}

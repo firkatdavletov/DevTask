@@ -141,7 +141,8 @@ func positiveInteger(v any) bool {
 	return ok && len(n) > 0 && n[0] >= '1' && n[0] <= '9' && !strings.ContainsAny(string(n), ".eE")
 }
 
-func validateReview(v object) error {
+// ValidateReview checks the review schema for fresh and persisted results.
+func ValidateReview(v object) error {
 	if !reviewSchema.matches(v) {
 		return errors.New("Codex вернул некорректный результат review.")
 	}

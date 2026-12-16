@@ -35,11 +35,11 @@ func (r taskRun) launchReviewFix(ctx context.Context, attempt string) (err error
 		return err
 	}
 	review, _ := r.saved["review_result"].(map[string]any)
-	if review == nil {
-		return errors.New("Нет замечаний P0/P1/P2 для исправления.")
+	if err := codex.ValidateReview(review); err != nil {
+		return fmt.Errorf("Некорректный сохранённый результат review. Восстановите результат или выполните run --rerun. %w", err)
 	}
 	findings := codex.BlockingFindings(review)
-	if len(findings) == 0 {
+	if review["status"] != "reviewed" || len(findings) == 0 {
 		return errors.New("Нет замечаний P0/P1/P2 для исправления.")
 	}
 	count, err := repairCount(r.saved, "review_fix_attempts")

@@ -29,12 +29,15 @@ for i, (previous, env, flags, code, edit) in enumerate(earlier, 1):
     saved = json.loads(path.read_text())
     for suffix, data in (("json", path.read_bytes()), ("stdout", result.stdout), ("stderr", result.stderr)):
         (root / "runs" / f"step-{i}.{suffix}").write_bytes(data)
+    if edit in ("remove-review-findings", "source-and-remove-review-findings"):
+        del saved["review_result"]["findings"]
+        path.write_text(json.dumps(saved))
     if edit == "plan":
         Path(saved["plan_path"]).write_text("changed plan")
     elif edit == "card":
         with (root / "card.md").open("a") as card:
             card.write("New criteria.\\n")
-    elif edit == "source":
+    elif edit in ("source", "source-and-remove-review-findings"):
         Path(saved["worktree"], "app", "extra.txt").write_text("manual improvement\\n")
     elif edit == "commit":
         git = [os.environ["REAL_GIT"], "-C", saved["worktree"]]

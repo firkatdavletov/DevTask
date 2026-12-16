@@ -69,6 +69,37 @@ class TaskReviewDifferentialTest(CheckComparison):
         self.assertNotEqual(result["runs/step-2.json"]["reviewed_tree"], result[RUN + "state.json"]["reviewed_tree"])
         self.assertEqual(result[RUN + "state.json"]["review_fix_attempts"], 0)
 
+    def test_stale_review_with_missing_findings_is_replaced(self):
+        result = self.compare(outcome=0, phase="reviewed", env=GOOD, earlier=[
+            (GOOD, [], 0, "source-and-remove-review-findings"),
+        ])
+        saved = result[RUN + "state.json"]
+        self.assertEqual(self.stages(result), ["planning", "coding", "review", "review"])
+        self.assertNotEqual(saved["reviewed_tree"], result["runs/step-1.json"]["reviewed_tree"])
+        self.assertEqual(saved["reviewed_tree"], saved["checked_tree"])
+
+    def test_incomplete_review_cannot_approve_the_same_tree(self):
+        result, stderr = self.launch(self.go, (*INPUT_ARGS, "--local-only"), [
+            (self.go, GOOD, [], 0, "remove-review-findings"),
+        ], GOOD, complexity="medium", timeout=10)
+        self.assertEqual(result["exit code"], 0, stderr)
+        self.assertEqual(self.stages(result), ["planning", "coding", "review", "review"])
+        saved = result[RUN + "state.json"]
+        self.assertEqual(saved["reviewed_tree"], result["runs/step-1.json"]["reviewed_tree"])
+        self.assertEqual(saved["review_result"]["findings"], [])
+
+    def test_pending_repair_with_missing_findings_preserves_the_attempt(self):
+        result, stderr = self.launch(self.go, (*INPUT_ARGS, "--local-only"), [
+            (self.go, FINDINGS | {"FIX_MODE": "fail"}, [], 1, "remove-review-findings"),
+        ], FINDINGS, complexity="medium", timeout=10)
+        self.assertEqual(result["exit code"], 1, stderr)
+        self.assertIn("Некорректный сохранённый результат review", stderr)
+        self.assertEqual(self.stages(result), ["planning", "coding", "review", "review_fix"])
+        saved, previous = result[RUN + "state.json"], result["runs/step-1.json"]
+        self.assertTrue(saved["pending_review_fix"])
+        for key in ("review_fix_attempts", "review_fix_history", "result"):
+            self.assertEqual(saved[key], previous[key])
+
     def test_check_repairs_after_review_repair_have_their_own_budget(self):
         result = self.compare(outcome=0, phase="reviewed", budget=1, review_budget=1,
                               env=FINDINGS | {"CHECK_MODE": "review-fix-fails"})

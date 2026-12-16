@@ -47,7 +47,7 @@ func TestContracts(t *testing.T) {
 func TestReviewFindings(t *testing.T) {
 	finding := object{"file": "src/main.go", "line": json.Number("5"), "priority": "P2", "explanation": "bug"}
 	v := object{"status": "reviewed", "summary": "", "blockers": []any{}, "findings": []any{finding}}
-	if err := validateReview(v); err != nil {
+	if err := ValidateReview(v); err != nil {
 		t.Fatal(err)
 	}
 	for key, values := range map[string][]any{
@@ -58,7 +58,7 @@ func TestReviewFindings(t *testing.T) {
 		old := finding[key]
 		for _, value := range values {
 			finding[key] = value
-			err := validateReview(v)
+			err := ValidateReview(v)
 			if err == nil {
 				t.Errorf("accepted %s=%v", key, value)
 			}
