@@ -50,7 +50,7 @@ var stages = map[string]stageSpec{
 	"planning":       {"planning", "read-only", planningSchema, validatePlanning},
 	"coding":         {"coding", "workspace-write", implementationSchema, validateImplementation},
 	"check_fix":      {"coding", "workspace-write", implementationSchema, validateImplementation},
-	"review":         {"review", "read-only", reviewSchema, validateReview},
+	"review":         {"review", "read-only", reviewSchema, ValidateReview},
 	"review_fix":     {"coding", "workspace-write", implementationSchema, validateImplementation},
 	"commit_message": {"text", "read-only", commitSchema, validateCommit},
 }

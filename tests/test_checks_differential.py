@@ -8,7 +8,7 @@ import unittest
 from test_branch_review_differential import TRACE
 from test_check_repairs import CHECK_SCRIPT, FAKE_CODEX
 from test_differential import INPUT_ARGS, PYTHON_CLI
-from test_run_differential import BOUNDARY, PYTHON_STAGES, RUN, RunComparison, fixture
+from test_run_differential import RUN, RunComparison, fixture
 
 
 CHECK_MUTATIONS = """
@@ -47,8 +47,7 @@ def check_fixture(root, key, *, budget=3, check_timeout=10, **options):
     (root / "bin/codex").write_text(f"#!{sys.executable}\n" + TRACE + fake)
 
 
-@unittest.skipUnless(os.getenv("DEV_TASK_GO_BINARY"), "set DEV_TASK_GO_BINARY for check parity")
-class CheckDifferentialTest(RunComparison):
+class CheckComparison(RunComparison):
     prepare_fixture = staticmethod(check_fixture)
 
     @contextmanager
@@ -63,8 +62,13 @@ class CheckDifferentialTest(RunComparison):
     def check_names(self, observation):
         return [row["name"] for row in observation["runs/check-calls.jsonl"]]
 
+
+@unittest.skipUnless(os.getenv("DEV_TASK_GO_BINARY"), "set DEV_TASK_GO_BINARY for check parity")
+class CheckDifferentialTest(CheckComparison):
+    run_flags = ("--skip-review",)
+
     def test_repair_saves_evidence_and_runs_all_checks_again(self):
-        result = self.compare(phase="verified", env={
+        result = self.compare(outcome=0, phase="verified", env={
             "USAGE_MODE": "complete", "AGENT_LIMITS": '{"coding":["SDK","network"],"check_fix":["SDK","JDK"]}',
         })
         self.assertEqual(self.check_names(result), ["setup", "first", "second", "first", "second"])
@@ -88,7 +92,7 @@ class CheckDifferentialTest(RunComparison):
             ({"CHECK_MODE": "timeout"}, 124, "second", "unresolved BrokenSymbol"),
         ):
             with self.subTest(name=expected_name):
-                result = self.compare(phase="verified", check_timeout=1, env=env)
+                result = self.compare(outcome=0, phase="verified", check_timeout=1, env=env)
                 repair = result["codex-calls.jsonl"][-1]
                 self.assertEqual(repair["context"]["checks"][-1]["exit_code"], expected_code)
                 self.assertEqual(repair["context"]["checks"][-1]["name"], expected_name)
@@ -98,7 +102,7 @@ class CheckDifferentialTest(RunComparison):
                     self.assertEqual(self.check_names(result), ["setup", "first", "second"])
 
     def test_interrupted_partial_repair_resumes_with_original_result(self):
-        result = self.compare(phase="verified", earlier=[
+        result = self.compare(outcome=0, phase="verified", earlier=[
             ({"FIX_MODE": "interrupt", "ADD_REPAIR_FILE": "1"}, [], 130, None),
         ])
         saved, stopped = result[RUN + "state.json"], result["runs/step-1.json"]
@@ -122,7 +126,7 @@ class CheckDifferentialTest(RunComparison):
         self.assertEqual(result[RUN + "state.json"]["check_fix_attempts"], 0)
 
     def test_unchanged_candidate_can_retry_after_environment_fix(self):
-        result = self.compare(phase="verified", budget=1, earlier=[
+        result = self.compare(outcome=0, phase="verified", budget=1, earlier=[
             ({"INITIAL_GOOD": "1", "CHECK_MODE": "always", "FIX_MODE": "blocked"}, [], 1, None),
         ])
         saved, stopped = result[RUN + "state.json"], result["runs/step-1.json"]
@@ -144,7 +148,7 @@ class CheckDifferentialTest(RunComparison):
         self.assertIn("attempt-2/checks-0/check-2.log", saved["last_check_failure"][-1]["log"])
 
     def test_rerun_resets_budget_and_keeps_history(self):
-        result = self.compare(phase="verified", budget=1, flags=("--rerun",), earlier=[
+        result = self.compare(outcome=0, phase="verified", budget=1, flags=("--rerun",), earlier=[
             ({"FIX_MODE": "noop"}, [], 1, None),
         ])
         saved = result[RUN + "state.json"]
@@ -184,14 +188,12 @@ class CheckDifferentialTest(RunComparison):
 
     def test_repair_handoff_in_both_directions(self):
         args = (*INPUT_ARGS, "--local-only", "--skip-review")
-        for earlier, command, code in ((PYTHON_STAGES, self.go, 1), (self.go, PYTHON_CLI, 0)):
+        for earlier, command in ((PYTHON_CLI, self.go), (self.go, PYTHON_CLI)):
             with self.subTest(command=command):
                 result, stderr = self.launch(command, args, [
                     (earlier, {"FIX_MODE": "interrupt", "ADD_REPAIR_FILE": "1"}, [], 130, None),
                 ], {}, complexity="medium", timeout=10)
-                self.assertEqual(result["exit code"], code, stderr)
-                if code == 1:
-                    self.assertEqual(stderr, BOUNDARY)
+                self.assertEqual(result["exit code"], 0, stderr)
                 saved, stopped = result[RUN + "state.json"], result["runs/step-1.json"]
                 self.assertEqual(saved["phase"], "verified")
                 self.assertEqual(saved["worktree"], stopped["worktree"])

@@ -90,7 +90,7 @@ func TestCheckRepairEvidenceSurvivesCheckpoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if restored, err := checkRepairCount(saved["check_fix_attempts"]); err != nil || restored != count {
+	if restored, err := repairCount(saved, "check_fix_attempts"); err != nil || restored != count {
 		t.Fatalf("repair count: %d, %v", restored, err)
 	}
 	if restored, err := checkFailureEvidence(saved["last_check_failure"]); err != nil || !reflect.DeepEqual(restored, failure) {

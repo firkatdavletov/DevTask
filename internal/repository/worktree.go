@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	assets "github.com/firkatdavletov/DevTask/dev_task"
 	"github.com/firkatdavletov/DevTask/internal/inputs"
@@ -27,15 +28,18 @@ func cycleBase(saved state.Data) string {
 func (c Client) AssertWorktree(ctx context.Context, saved state.Data) (string, error) {
 	dir, _ := saved["worktree"].(string)
 	info, err := os.Stat(dir)
+	if err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) && !errors.Is(err, syscall.ELOOP) {
+		return "", err
+	}
 	if err != nil || !info.IsDir() {
-		return "", errors.New("Сохранённый worktree не найден; восстановите его вручную.")
+		return "", &SnapshotMismatch{"Сохранённый worktree не найден; восстановите его вручную."}
 	}
 	root, err := c.Git(ctx, dir, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return "", err
 	}
 	if root != dir {
-		return "", errors.New("Некорректный worktree.")
+		return "", &SnapshotMismatch{"Некорректный worktree."}
 	}
 	branch, err := c.Git(ctx, dir, "branch", "--show-current")
 	if err != nil {
@@ -46,7 +50,7 @@ func (c Client) AssertWorktree(ctx context.Context, saved state.Data) (string, e
 		expected = saved["branch"]
 	}
 	if branch != expected {
-		return "", errors.New("В worktree изменилась рабочая ветка.")
+		return "", &SnapshotMismatch{"В worktree изменилась рабочая ветка."}
 	}
 	head, err := c.Git(ctx, dir, "rev-parse", "HEAD")
 	if err != nil {
@@ -57,7 +61,7 @@ func (c Client) AssertWorktree(ctx context.Context, saved state.Data) (string, e
 		sha = cycleBase(saved)
 	}
 	if head != sha {
-		return "", errors.New("HEAD изменился вне dev-task. Проверьте историю вручную.")
+		return "", &SnapshotMismatch{"HEAD изменился вне dev-task. Проверьте историю вручную."}
 	}
 	return dir, nil
 }

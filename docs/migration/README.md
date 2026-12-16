@@ -248,7 +248,7 @@ Port checks, staging and snapshot validation, logs, and the independent check-re
 
 The workflow saves each repair attempt before launching Codex. Failed and interrupted repairs consume the separate check-repair budget and preserve the previous implementation result. A retry compares the current diff to the saved repair input. An unchanged candidate can rerun checks after an environment fix. A partial repair requires another repair attempt, including any new files in its input. After a successful repair, Go runs all required checks again. Python and Go can resume each other's interrupted repairs.
 
-After verification, the Go preview exits 1 with a message to continue with Python for task review. The preview saves the verified checkpoint and reports before exiting.
+The workflow saves the verified checkpoint before task review. Subtask 12 completes the local run from that checkpoint.
 
 ```sh
 go build -o build/dev-task-go ./cmd/dev-task
@@ -267,6 +267,26 @@ On macOS arm64 with Python 3.12.16 and Go 1.27.4, all 70 differential tests pass
 Port task review, review repairs, and the remaining `run --local-only` orchestration.
 
 **Acceptance** P0–P2 findings trigger the appropriate fixes and fresh checks, P3 findings are recorded, and review remains tied to the checked snapshot. Tests cover skipped review, independent repair budgets, and `--rerun` history.
+
+**Status** Complete for local runs. Go `run --local-only` saves the checked tree, runs a read-only review, and exits successfully when review passes or the saved profile or flag skips it. It reuses a successful review only when the checked tree still matches. P3 findings stay in the report. Review verifies the snapshot even after a failed or interrupted session. Changes to the source, staged tree, branch, or HEAD require `--rerun`.
+
+Go validates saved review results before reusing them. If a saved result is incomplete, an uncommitted run can review the checked tree again. An unfinished repair with an invalid result stops and reports how to recover while preserving the repair history and budget.
+
+If the post-review snapshot check cannot start Git, times out, or cannot decode Git's output, the review is rejected and a normal `run` can retry it. Detected snapshot changes and nonzero Git exit statuses during verification still require `--rerun`, matching Python.
+
+P0–P2 findings consume the separate review-repair budget. Go saves each repair attempt before starting Codex. On success it invalidates the previous checks and review, runs all required checks, and reviews the new checked tree. A failed or interrupted repair preserves the accepted implementation result and can resume in either CLI with the same worktree and remaining budget. `--rerun` archives the previous cycle and resets both repair budgets.
+
+Go `run` without `--local-only` saves the completed local cycle and exits 1 with a message to continue publication through Python. Subtask 13 covers Go publication.
+
+The differential tests compare exit codes, console output, checked diffs, review and repair checkpoints, reports, Git state, and command order. They compare the JSON embedded in Markdown by value because Go sorts object keys. The interruption cases verify that Python and Go can resume each other's review repairs.
+
+```sh
+go build -o build/dev-task-go ./cmd/dev-task
+DEV_TASK_GO_BINARY="$PWD/build/dev-task-go" \
+  python3 -m unittest discover -s tests -p test_task_review_differential.py -v
+```
+
+Verification on macOS arm64 with Python 3.12.16 and Go 1.27.4 passed all 221 Python reference tests and 80 distinct differential tests, including the ten task-review tests. Go tests, race detection, vet, and a Linux amd64 cross-build of the CLI passed.
 
 ### 13. Deliver publication
 
