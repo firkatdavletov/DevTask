@@ -232,29 +232,42 @@ type sessionError struct {
 func (e *sessionError) Error() string { return e.message }
 func (e *sessionError) Unwrap() error { return e.cause }
 
-// usage.json includes the exception name. The review checkpoint and CLI
-// display only its message, while callers can still inspect the cause.
-func (s session) recordFailure(record object, err error) error {
-	status, kind := "failed", "TaskError"
+// FailureDetails uses the reference workflow's status and exception names
+// in persisted task and session records.
+func FailureDetails(err error) (status, description string) {
+	kind := "TaskError"
+	status = "failed"
 	var syntax *decodeError
 	var path *os.PathError
 	switch {
 	case errors.Is(err, context.Canceled):
-		record["status"], record["error"] = "interrupted", "KeyboardInterrupt: "
-		return err
+		return "interrupted", "KeyboardInterrupt: "
 	case errors.Is(err, context.DeadlineExceeded):
 		status, kind = "timed_out", "TimeoutExpired"
+	case errors.As(err, &syntax):
+		kind = "JSONDecodeError"
+	case errors.As(err, &path):
+		kind = "OSError"
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+			kind = "FileNotFoundError"
+		case errors.Is(err, os.ErrPermission):
+			kind = "PermissionError"
+		}
+	}
+	return status, kind + ": " + storage.FormatPathError(err).Error()
+}
+
+// The CLI displays the message, while callers can still inspect the cause.
+func (s session) recordFailure(record object, err error) error {
+	if errors.Is(err, context.DeadlineExceeded) {
 		parts := make([]string, len(s.command.Args))
 		for i, arg := range s.command.Args {
 			parts[i] = repr(arg)
 		}
 		err = &sessionError{err, fmt.Sprintf("Command '[%s]' timed out after %d seconds", strings.Join(parts, ", "), s.logs.Timeout/time.Second)}
-	case errors.As(err, &syntax):
-		kind = "JSONDecodeError"
-	case errors.As(err, &path) && errors.Is(err, os.ErrNotExist):
-		kind = "FileNotFoundError"
-		err = &sessionError{err, "[Errno 2] No such file or directory: " + repr(path.Path)}
 	}
-	record["status"], record["error"] = status, kind+": "+err.Error()
+	err = storage.FormatPathError(err)
+	record["status"], record["error"] = FailureDetails(err)
 	return err
 }

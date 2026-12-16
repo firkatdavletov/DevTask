@@ -12,9 +12,10 @@ import (
 	"github.com/firkatdavletov/DevTask/internal/processes"
 	"github.com/firkatdavletov/DevTask/internal/progress"
 	"github.com/firkatdavletov/DevTask/internal/reports"
+	"github.com/firkatdavletov/DevTask/internal/workflow"
 )
 
-const previewUnavailable = "Go preview does not implement commands yet"
+var errPreviewUnavailable = errors.New("Go preview does not implement commands yet")
 
 func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -66,13 +67,18 @@ func run(ctx context.Context, argv []string, stdout, stderr io.Writer) int {
 			err = reports.Refresh(ctx, call.RunDir, true)
 		case "review":
 			err = branchreview.Run(ctx, runner, call.Config, call.Environment, args.card, args.base)
-		default:
-			err = errors.New(previewUnavailable)
+		case "run":
+			err = workflow.Run(ctx, runner, call.Config, call.Environment, call.Card, call.RunDir, workflow.Options{
+				Rerun: args.rerun, ContinuePR: args.continuePR,
+				SkipPlanning: args.skipPlanning, SkipReview: args.skipReview,
+			})
+		case "publish":
+			err = previewPublish(ctx, runner, call)
 		}
 	}
 	renderer.Close()
 	interrupted := errors.Is(ctx.Err(), context.Canceled)
-	if args.command == "review" && err != nil {
+	if (args.command == "review" || args.command == "run") && err != nil {
 		// The final snapshot can reveal a worktree mutation even after SIGINT.
 		interrupted = errors.Is(err, context.Canceled)
 	}

@@ -220,6 +220,20 @@ Implement the initial stages of `run`, including setup reuse, planning skips, pl
 
 **Acceptance** Tests resume after failure at each stage, preserve completed setup and planning, reject a modified plan, and keep blockers separate from verification limits.
 
+**Status** Complete through the `implemented` checkpoint. Go `run` holds the issue lock and repository slot while it prepares or restores the worktree and saves the attempt. Setup saves command logs and outcomes. A failed setup restarts on retry. Once setup completes, retries reuse it.
+
+Planning honors the saved skip decision and uses a separate read-only Codex session. Go checks the worktree and index even when planning fails or is interrupted. A mutation requires `--rerun`. The accepted `plan.md` is saved with a SHA-256 digest. A retry reuses that plan, and a missing or modified plan requires a new cycle. Coding saves blockers and verification limits in their original fields. A blocked or invalid coding result leaves the cycle ready for another coding attempt.
+
+After saving `implemented` and the reports, the Go preview exits 1 with a message to continue using the Python CLI. The Python CLI resumes with the saved worktree and plan. Mandatory checks begin in subtask 11. The differential tests compare both implementations through coding and cover handoffs in both directions. They normalize generated names, timings, Git index digests that depend on checkout timestamps, and the order of JSON keys within the Markdown profile.
+
+```sh
+go build -o build/dev-task-go ./cmd/dev-task
+DEV_TASK_GO_BINARY="$PWD/build/dev-task-go" \
+  python3 -m unittest discover -s tests -p test_run_differential.py -v
+```
+
+Verification on macOS arm64 with Python 3.12.16 and Go 1.27.4 covered all 221 Python reference tests and passed all 60 differential tests, including 11 new workflow comparisons. The reference tests for invalid repair results and independent skip flags passed on isolated reruns after transient failures in the sharded and sequential runs. Both suites used Git and its repository templates from the installed Command Line Tools. Go tests, the race detector, vet, and a Linux amd64 cross-build of the CLI also passed.
+
 ### 11. Port checks and check repairs
 
 **Prerequisite** Subtask 10.

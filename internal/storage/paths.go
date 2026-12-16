@@ -17,6 +17,34 @@ func IsFile(path string) bool {
 	return err == nil && info.Mode().IsRegular()
 }
 
+// FormatPathError keeps the reference CLI's OS diagnostics and the original cause.
+func FormatPathError(err error) error {
+	path, ok := err.(*os.PathError)
+	if !ok {
+		return err
+	}
+	var errno syscall.Errno
+	if !errors.As(path.Err, &errno) {
+		return err
+	}
+	quote := "'"
+	if strings.Contains(path.Path, "'") && !strings.Contains(path.Path, `"`) {
+		quote = `"`
+	}
+	escape := strings.NewReplacer("\\", "\\\\", quote, "\\"+quote, "\n", `\n`, "\r", `\r`, "\t", `\t`)
+	message := errno.Error()
+	return &pathError{err, fmt.Sprintf("[Errno %d] %s%s: %s%s%s",
+		errno, strings.ToUpper(message[:1]), message[1:], quote, escape.Replace(path.Path), quote)}
+}
+
+type pathError struct {
+	cause   error
+	message string
+}
+
+func (err *pathError) Error() string { return err.message }
+func (err *pathError) Unwrap() error { return err.cause }
+
 func expandUser(path string) (string, error) {
 	if !strings.HasPrefix(path, "~") {
 		return path, nil

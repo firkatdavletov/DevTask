@@ -39,6 +39,15 @@ func Refresh(ctx context.Context, runDir string, announce bool) error {
 // Update uses the live cycle, which can be newer than state.json. The caller
 // owns checkpoint writes, including the task usage summary.
 func Update(ctx context.Context, runDir string, saved map[string]any) error {
+	return updateLive(ctx, runDir, saved, false)
+}
+
+// Announce updates the live task report and prints its usage and location.
+func Announce(ctx context.Context, runDir string, saved map[string]any) error {
+	return updateLive(ctx, runDir, saved, true)
+}
+
+func updateLive(ctx context.Context, runDir string, saved map[string]any, announce bool) error {
 	data, err := json.Marshal(saved)
 	if err != nil {
 		return err
@@ -47,7 +56,7 @@ func Update(ctx context.Context, runDir string, saved map[string]any) error {
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return err
 	}
-	return update(ctx, fields, runDir, false, saved)
+	return update(ctx, fields, runDir, announce, saved)
 }
 
 func update(ctx context.Context, state object, runDir string, announce bool, saved map[string]any) error {

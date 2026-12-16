@@ -4,11 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 
 	"github.com/firkatdavletov/DevTask/internal/processes"
 	"github.com/firkatdavletov/DevTask/internal/storage"
@@ -51,7 +49,7 @@ func LoadProject(ctx context.Context, runner processes.Runner, cwd string, proje
 		if err != nil {
 			var pathError *os.PathError
 			if errors.As(err, &pathError) && pathError.Path == "git" {
-				return Project{}, formatFileError(pathError, "git")
+				return Project{}, storage.FormatPathError(pathError)
 			}
 			return Project{}, err
 		}
@@ -85,25 +83,5 @@ func isWithin(path, directory string) bool {
 
 func readText(path string) (string, error) {
 	text, err := storage.ReadText(path)
-	return text, formatFileError(err, path)
-}
-
-func formatFileError(err error, path string) error {
-	var pathErr *fs.PathError
-	var errno syscall.Errno
-	if errors.As(err, &pathErr) && errors.As(pathErr.Err, &errno) {
-		message := errno.Error()
-		message = strings.ToUpper(message[:1]) + message[1:]
-		return fmt.Errorf("[Errno %d] %s: %s", errno, message, pathRepr(path))
-	}
-	return err
-}
-
-func pathRepr(path string) string {
-	quote := "'"
-	if strings.Contains(path, "'") && !strings.Contains(path, `"`) {
-		quote = `"`
-	}
-	replacer := strings.NewReplacer("\\", "\\\\", quote, "\\"+quote, "\n", `\n`, "\r", `\r`, "\t", `\t`)
-	return quote + replacer.Replace(path) + quote
+	return text, storage.FormatPathError(err)
 }

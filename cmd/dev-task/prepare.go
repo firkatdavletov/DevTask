@@ -15,13 +15,10 @@ import (
 )
 
 type invocation struct {
-	Args        arguments
 	Config      inputs.Config
 	Card        inputs.Card
 	Environment inputs.Environment
-	Profile     *inputs.Profile
 	RunDir      string
-	State       state.Data
 }
 
 func prepareInvocation(ctx context.Context, runner processes.Runner, args arguments) (invocation, error) {
@@ -55,7 +52,7 @@ func prepareInvocation(ctx context.Context, runner processes.Runner, args argume
 	if err := config.ValidateLocations(); err != nil {
 		return invocation{}, err
 	}
-	call := invocation{Args: args, Config: config, Environment: config.Environment(os.Environ())}
+	call := invocation{Config: config, Environment: config.Environment(os.Environ())}
 	if args.command == "review" {
 		return call, nil
 	}
@@ -83,64 +80,51 @@ func prepareInvocation(ctx context.Context, runner processes.Runner, args argume
 	if err != nil {
 		return invocation{}, err
 	}
-	// The preview only reads the checkpoint, but must not race a Python
-	// workflow preparing the same task in another checkout.
-	client := repository.Client{Runner: runner, Env: call.Environment.Environ()}
-	release, err := client.LockRun(ctx, config.Repo, call.Card.Issue)
-	if err != nil {
-		return invocation{}, err
-	}
-	defer release()
-	return prepareCycle(call)
+	return call, nil
 }
 
-// The preview reads existing checkpoints and prepares their cycle in memory.
-func prepareCycle(call invocation) (invocation, error) {
-	args, config := call.Args, call.Config
-	statePath := filepath.Join(call.RunDir, "state.json")
-	if storage.IsFile(statePath) {
-		saved, err := state.Load(statePath)
-		if err != nil {
-			return invocation{}, err
-		}
-		if err := saved.Migrate(); err != nil {
-			return invocation{}, err
-		}
-		call.State = saved
-		// Publication and continuation require remote and worktree validation
-		// before opening a new cycle.
-		if saved["phase"] == "published" || args.continuePR {
-			return call, nil
-		}
-	} else {
-		if args.command != "run" {
-			return call, nil
-		}
-		if args.continuePR {
-			return invocation{}, fmt.Errorf("Для --continue-pr нужно сохранённое состояние опубликованной задачи.")
-		}
+func previewPublish(ctx context.Context, runner processes.Runner, call invocation) error {
+	client := repository.Client{Runner: runner, Env: call.Environment.Environ()}
+	release, err := client.LockRun(ctx, call.Config.Repo, call.Card.Issue)
+	if err != nil {
+		return err
 	}
+	defer release()
+	if err := validatePublishCycle(call); err != nil {
+		return err
+	}
+	return errPreviewUnavailable
+}
 
+// Publication is still a preview. Validate existing cycles without writing them.
+func validatePublishCycle(call invocation) error {
+	config := call.Config
+	statePath := filepath.Join(call.RunDir, "state.json")
+	if !storage.IsFile(statePath) {
+		return nil
+	}
+	saved, err := state.Load(statePath)
+	if err != nil {
+		return err
+	}
+	if err := saved.Migrate(); err != nil {
+		return err
+	}
+	if saved["phase"] == "published" {
+		return nil
+	}
 	profile, err := config.ResolveProfile(call.Card)
 	if err != nil {
-		return invocation{}, err
+		return err
 	}
-	call.Profile = &profile
-	if call.State != nil {
-		legacyText, err := config.LegacyTextProfile()
-		if err != nil {
-			return invocation{}, err
-		}
-		options := state.CycleOptions{
-			Profile: profile, LegacyText: &legacyText, Setup: config.Setup,
-			Rerun: args.rerun, SkipPlanning: args.skipPlanning, SkipReview: args.skipReview,
-		}
-		if err := call.State.ConfigureCycle(call.RunDir, options); err != nil {
-			return invocation{}, err
-		}
-		if err := call.State.Migrate(); err != nil {
-			return invocation{}, err
-		}
+	legacyText, err := config.LegacyTextProfile()
+	if err != nil {
+		return err
 	}
-	return call, nil
+	if err := saved.ConfigureCycle(call.RunDir, state.CycleOptions{
+		Profile: profile, LegacyText: &legacyText, Setup: config.Setup,
+	}); err != nil {
+		return err
+	}
+	return saved.Migrate()
 }
