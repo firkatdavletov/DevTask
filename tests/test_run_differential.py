@@ -1,4 +1,4 @@
-"""Compare task setup, planning, and coding at the implemented checkpoint."""
+"""Compare task workflow stages through the verified checkpoint."""
 from contextlib import contextmanager
 import json
 import os
@@ -15,15 +15,13 @@ from test_workflow import REAL_GIT
 
 RUN = "runs/<repo-key>/DEMO-1/"
 LIMIT = "JDK unavailable in the agent sandbox"
-BOUNDARY = "dev-task: Реализация сохранена. Обязательные проверки пока недоступны в Go; продолжите через Python dev-task run.\n"
+BOUNDARY = "dev-task: Обязательные проверки пройдены и сохранены. Review задачи пока недоступно в Go; продолжите через Python dev-task run.\n"
 
-# Stop the reference after it saves coding. The two skipped functions belong
-# to later migration subtasks.
+# Stop the reference after it saves verification. Review is a later subtask.
 PYTHON_STAGES = (sys.executable, "-c", f"""
 import sys
 sys.path.insert(0, {str(Path(__file__).resolve().parents[1])!r})
 from dev_task import cli, workflow
-workflow.verify_with_fixes = lambda config, state, *args, **kwargs: state.pop("last_error", None)
 workflow.review_with_fixes = lambda *args, **kwargs: None
 raise SystemExit(cli.main())
 """)
@@ -46,6 +44,11 @@ for i, (previous, env, flags, code, edit) in enumerate(earlier, 1):
     elif edit == "card":
         with (root / "card.md").open("a") as card:
             card.write("New criteria.\\n")
+    elif edit == "commit":
+        git = [os.environ["REAL_GIT"], "-C", saved["worktree"]]
+        subprocess.run([*git, "commit", "-m", "Candidate"], check=True, capture_output=True)
+        saved.update(phase="committed", commit_sha=subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip())
+        path.write_text(json.dumps(saved))
 raise SystemExit(subprocess.call([*command, *sys.argv[5:], *final_flags], env=os.environ | final_env))
 """
 
@@ -109,9 +112,9 @@ result_path.write_text""")
         fake.write_text(shebang + "\n" + TRACE + body)
 
 
-@unittest.skipUnless(os.getenv("DEV_TASK_GO_BINARY"), "set DEV_TASK_GO_BINARY for run parity")
-class RunDifferentialTest(unittest.TestCase):
+class RunComparison(unittest.TestCase):
     maxDiff = 2500
+    prepare_fixture = staticmethod(fixture)
 
     @property
     def go(self):
@@ -137,7 +140,7 @@ class RunDifferentialTest(unittest.TestCase):
     def launch(self, command, args, earlier, env, flags=(), **options):
         driver = (sys.executable, "-c", DRIVER, json.dumps(earlier), json.dumps(command), json.dumps(env), json.dumps(flags))
         options.setdefault("setup_command", "fixture-setup")
-        observed = observe(driver, args, lambda root, key: fixture(root, key, **options),
+        observed = observe(driver, args, lambda root, key: self.prepare_fixture(root, key, **options),
                            before_run=self.capture_worktree)
         attempts = sorted({match for value in observed.values() if isinstance(value, bytes)
                            for match in re.findall(rb"attempt-\d+", value)})
@@ -158,6 +161,8 @@ class RunDifferentialTest(unittest.TestCase):
             if isinstance(value, dict):
                 return {k: "<elapsed>" if k in ("seconds", "started_at", "finished_at", "captured_at")
                         else without_timing(v) for k, v in value.items()}
+            if isinstance(value, str):
+                return re.sub(r'("seconds": )\d+(?:\.\d+)?', r'\1"<elapsed>"', value)
             return value
 
         normalized = {}
@@ -167,6 +172,10 @@ class RunDifferentialTest(unittest.TestCase):
                 normalized[key] = data
                 continue
             value = normalize(data)
+            if name.endswith("/prompt.md"):
+                value = re.sub(rb'("seconds": )\d+(?:\.\d+)?', rb'\1"<elapsed>"', value)
+            if name in ("codex-calls.jsonl", "runs/check-calls.jsonl", "runs/rpc-calls.jsonl"):
+                value = [without_timing(json.loads(line)) for line in value.splitlines()]
             if name.endswith(".json"):
                 value = json.loads(value)
                 if name.endswith("/usage.json"):
@@ -192,14 +201,14 @@ class RunDifferentialTest(unittest.TestCase):
                 timeout=10, empty_setup=False, **fixture_options):
         args = (*INPUT_ARGS, "--local-only")
         options = dict(complexity=complexity, timeout=timeout, empty_setup=empty_setup, **fixture_options)
-        reference_steps = [(PYTHON_STAGES, item, overrides, 0 if code == "implemented" else code, edit)
+        reference_steps = [(PYTHON_STAGES, item, overrides, 0 if code == "verified" else code, edit)
                            for item, overrides, code, edit in earlier]
-        candidate_steps = [(self.go, item, overrides, 1 if code == "implemented" else code, edit)
+        candidate_steps = [(self.go, item, overrides, 1 if code == "verified" else code, edit)
                            for item, overrides, code, edit in earlier]
         reference, _ = self.launch(PYTHON_STAGES, args, reference_steps, env or {}, flags, **options)
         candidate, stderr = self.launch(self.go, args, candidate_steps, env or {}, flags, **options)
         self.assertEqual(candidate["exit code"], outcome, stderr)
-        if phase == "implemented":
+        if phase == "verified":
             self.assertEqual(stderr, BOUNDARY)
             self.assertEqual(reference["exit code"], 0)
             reference["exit code"] = outcome
@@ -214,11 +223,13 @@ class RunDifferentialTest(unittest.TestCase):
             self.assertEqual(reference[key], candidate[key], key)
         self.assertEqual(candidate[RUN + "state.json"]["phase"], phase)
         self.assertNotIn("github-prs.json", candidate)
-        self.assertNotIn("runs/checked", candidate)
         return candidate
 
+
+@unittest.skipUnless(os.getenv("DEV_TASK_GO_BINARY"), "set DEV_TASK_GO_BINARY for run parity")
+class RunDifferentialTest(RunComparison):
     def test_setup_failure_retries_setup_before_any_agent(self):
-        result = self.compare(phase="implemented", earlier=[({"FAIL_SETUP": "1"}, [], 1, None)])
+        result = self.compare(phase="verified", earlier=[({"FAIL_SETUP": "1"}, [], 1, None)])
         saved = result["runs/step-1.json"]
         self.assertFalse(saved["setup_completed"])
         self.assertFalse(saved["coding_started"])
@@ -233,7 +244,7 @@ class RunDifferentialTest(unittest.TestCase):
             ({"INTERRUPT_STAGE": "planning"}, "interrupted", 130),
         ):
             with self.subTest(status=status):
-                result = self.compare(phase="implemented", earlier=[(flags, [], code, None)],
+                result = self.compare(phase="verified", earlier=[(flags, [], code, None)],
                                       timeout=1 if status == "timed_out" else 10)
                 saved = result["runs/step-1.json"]
                 self.assertTrue(saved["setup_completed"])
@@ -242,7 +253,7 @@ class RunDifferentialTest(unittest.TestCase):
                 self.assertNotIn(RUN + "attempt-2/setup.json", result)
 
     def test_coding_failure_keeps_plan_and_setup_and_reuses_them(self):
-        result = self.compare(phase="implemented", earlier=[(
+        result = self.compare(phase="verified", earlier=[(
             {"FAIL_STAGE": "coding", "PARTIAL_USAGE": "1"}, [], 1, None)])
         saved, failed = result[RUN + "state.json"], result["runs/step-1.json"]
         self.assertTrue(failed["coding_started"])
@@ -253,7 +264,7 @@ class RunDifferentialTest(unittest.TestCase):
         self.assertNotIn("last_error", saved)
 
     def test_coding_blockers_and_verification_limits_are_distinct(self):
-        result = self.compare(phase="implemented", earlier=[({"CODEX_BEHAVIOR": "blocked"}, [], 1, None)])
+        result = self.compare(phase="verified", earlier=[({"CODEX_BEHAVIOR": "blocked"}, [], 1, None)])
         blocked = result["runs/step-1.json"]
         self.assertEqual(blocked["result"]["status"], "needs_input")
         self.assertEqual(blocked["result"]["blockers"], ["Какой API использовать?"])
@@ -264,7 +275,7 @@ class RunDifferentialTest(unittest.TestCase):
     def test_modified_plan_is_rejected_without_coding_again(self):
         result = self.compare(earlier=[({"FAIL_STAGE": "coding"}, [], 1, "plan")])
         self.assertIn("plan.md потерян или изменён", result[RUN + "state.json"]["last_error"])
-        self.assertEqual(len(result["codex-calls.jsonl"].splitlines()), 2)
+        self.assertEqual(len(result["codex-calls.jsonl"]), 2)
 
     def test_setup_timeout_is_persisted_as_exit_124(self):
         result = self.compare(env={"TIMEOUT_SETUP": "1"}, timeout=1)
@@ -279,12 +290,12 @@ class RunDifferentialTest(unittest.TestCase):
         self.assertNotIn("codex-calls.jsonl", result)
 
     def test_profile_skips_planning_with_no_setup_commands(self):
-        result = self.compare(phase="implemented", complexity="trivial", empty_setup=True)
+        result = self.compare(phase="verified", complexity="trivial", empty_setup=True)
         saved = result[RUN + "state.json"]
         self.assertTrue(saved["setup_completed"])
         self.assertEqual(saved["planning_skip_reason"], "профиль сложности")
         self.assertNotIn(RUN + "attempt-1/setup.json", result)
-        self.assertEqual(len(result["codex-calls.jsonl"].splitlines()), 1)
+        self.assertEqual(len(result["codex-calls.jsonl"]), 1)
 
     def test_mutation_takes_precedence_over_interruption(self):
         result = self.compare(env={"MUTATE_AND_INTERRUPT": "1", "INTERRUPT_STAGE": "planning"})
@@ -292,7 +303,7 @@ class RunDifferentialTest(unittest.TestCase):
         self.assertEqual(result[RUN + "attempt-1/planning-1/planning.json"]["status"], "failed")
 
     def test_saved_planning_skip_and_rerun_after_card_change(self):
-        result = self.compare(phase="implemented", flags=("--rerun",), earlier=[
+        result = self.compare(phase="verified", flags=("--rerun",), earlier=[
             ({"FAIL_STAGE": "coding"}, ["--skip-planning"], 1, None),
             ({"FAIL_STAGE": "coding"}, [], 1, "card"),
         ])
@@ -304,19 +315,19 @@ class RunDifferentialTest(unittest.TestCase):
     def test_go_and_python_resume_the_same_plan_and_worktree(self):
         args = (*INPUT_ARGS, "--local-only", "--skip-review")
         options = dict(complexity="medium", timeout=10, empty_setup=False)
-        for earlier, command, env, expected_phase in (
-            ([(PYTHON_STAGES, {"FAIL_STAGE": "coding"}, [], 1, None)], self.go, {}, "implemented"),
-            ([(self.go, {}, [], 1, None)], PYTHON_CLI, {}, "verified"),
+        for earlier, command, expected_code in (
+            ([(PYTHON_STAGES, {"FAIL_STAGE": "coding"}, [], 1, None)], self.go, 1),
+            ([(self.go, {}, [], 1, None)], PYTHON_CLI, 0),
         ):
-            with self.subTest(phase=expected_phase):
-                result, stderr = self.launch(command, args, earlier, env, **options)
-                self.assertEqual(result["exit code"], 0 if expected_phase == "verified" else 1, stderr)
+            with self.subTest(command=command):
+                result, stderr = self.launch(command, args, earlier, {}, **options)
+                self.assertEqual(result["exit code"], expected_code, stderr)
                 saved, previous = result[RUN + "state.json"], result["runs/step-1.json"]
-                self.assertEqual(saved["phase"], expected_phase)
+                self.assertEqual(saved["phase"], "verified")
                 self.assertEqual(saved["plan_path"], previous["plan_path"])
                 self.assertEqual(saved["worktree"], previous["worktree"])
                 self.assertNotIn(RUN + "attempt-2/setup.json", result)
-                stages = [json.loads(call)["stage"] for call in result["codex-calls.jsonl"].splitlines()]
-                expected = ["planning", "coding", "coding"] if expected_phase == "implemented" else ["planning", "coding"]
+                stages = [call["stage"] for call in result["codex-calls.jsonl"]]
+                expected = ["planning", "coding", "coding"] if command == self.go else ["planning", "coding"]
                 self.assertEqual(stages, expected)
-                self.assertEqual("runs/checked" in result, expected_phase == "verified")
+                self.assertIn("runs/checked", result)

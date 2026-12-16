@@ -25,8 +25,13 @@ func (c Client) capture(ctx context.Context, dir string, allowFailure bool, args
 }
 
 func (c Client) Git(ctx context.Context, dir string, args ...string) (string, error) {
-	result, err := c.capture(ctx, dir, false, append([]string{"git"}, args...)...)
+	result, err := c.CaptureGit(ctx, dir, false, args...)
 	return strings.TrimSpace(result.Stdout), err
+}
+
+// CaptureGit preserves both output streams and trailing newlines for artifacts.
+func (c Client) CaptureGit(ctx context.Context, dir string, allowFailure bool, args ...string) (processes.Result, error) {
+	return c.capture(ctx, dir, allowFailure, append([]string{"git"}, args...)...)
 }
 
 func (c Client) gitPath(ctx context.Context, dir string, args ...string) (string, error) {

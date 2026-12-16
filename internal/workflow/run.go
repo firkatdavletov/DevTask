@@ -1,4 +1,4 @@
-// Package workflow orchestrates task setup, planning, and implementation.
+// Package workflow orchestrates task setup, planning, implementation, and checks.
 package workflow
 
 import (
@@ -22,7 +22,7 @@ type Options struct {
 	Rerun, ContinuePR, SkipPlanning, SkipReview bool
 }
 
-var errChecksPending = errors.New("Реализация сохранена. Обязательные проверки пока недоступны в Go; продолжите через Python dev-task run.")
+var errReviewPending = errors.New("Обязательные проверки пройдены и сохранены. Review задачи пока недоступно в Go; продолжите через Python dev-task run.")
 
 type taskRun struct {
 	config         inputs.Config
@@ -94,7 +94,7 @@ func Run(ctx context.Context, runner codex.Runner, cfg inputs.Config, env inputs
 	case ctx.Err() != nil:
 		return ctx.Err()
 	default:
-		return errChecksPending
+		return errReviewPending
 	}
 }
 
@@ -144,58 +144,69 @@ func (r taskRun) runCycle(ctx context.Context, profile inputs.Profile, options O
 	if err := r.saved.Save(r.statePath); err != nil {
 		return err
 	}
-	if r.saved["phase"] != "prepared" {
-		return requirePlan(r.saved)
-	}
-	if err := r.setup(ctx, attempt); err != nil {
-		return err
-	}
-	if err := r.plan(ctx, attempt); err != nil {
-		return err
-	}
-	if err := requirePlan(r.saved); err != nil {
-		return err
-	}
-	r.saved["coding_started"] = true
-	if err := r.saved.Save(r.statePath); err != nil {
-		return err
-	}
-	if err := r.implement(ctx, attempt); err != nil {
-		return err
-	}
-	if err := r.saved.Save(r.statePath); err != nil {
-		return err
-	}
-	if err := requirePlan(r.saved); err != nil {
-		return err
-	}
-	delete(r.saved, "last_error")
-	return nil
-}
-
-func (r taskRun) implement(ctx context.Context, attempt string) error {
-	_, err := progress.Step(ctx, "Разработка", func(ctx context.Context) (bool, error) {
-		if _, err := r.repo.AssertWorktree(ctx, r.saved); err != nil {
-			return false, err
+	if r.saved["phase"] == "prepared" {
+		if err := r.setup(ctx, attempt); err != nil {
+			return err
+		}
+		if err := r.plan(ctx, attempt); err != nil {
+			return err
 		}
 		if err := requirePlan(r.saved); err != nil {
-			return false, err
+			return err
 		}
-		result, err := r.agent.Launch(ctx, r.config, r.saved, codex.Request{
-			Stage: "coding", Directory: attempt, CardPath: r.card.Path, TaskText: r.card.Text,
-		})
+		r.saved["coding_started"] = true
+		if err := r.saved.Save(r.statePath); err != nil {
+			return err
+		}
+		if _, err := r.implement(ctx, attempt, nil); err != nil {
+			return err
+		}
+		if err := r.saved.Save(r.statePath); err != nil {
+			return err
+		}
+	}
+	if err := requirePlan(r.saved); err != nil {
+		return err
+	}
+	if r.saved["pending_review_fix"] == true {
+		return errors.New("Незавершённое исправление review. Продолжите через Python dev-task run.")
+	}
+	commit, _ := r.saved["commit_sha"].(string)
+	if err := r.verifyWithFixes(ctx, attempt, commit == ""); err != nil {
+		return err
+	}
+	return r.saved.Save(r.statePath)
+}
+
+func (r taskRun) implement(ctx context.Context, dir string, failure []commandResult) (map[string]any, error) {
+	return progress.Step(ctx, "Разработка", func(ctx context.Context) (map[string]any, error) {
+		worktree, err := r.repo.AssertWorktree(ctx, r.saved)
 		if err != nil {
-			return false, err
+			return nil, err
+		}
+		if err := requirePlan(r.saved); err != nil {
+			return nil, err
+		}
+		request := codex.Request{Stage: "coding", Directory: dir, CardPath: r.card.Path, TaskText: r.card.Text}
+		if failure != nil {
+			request.Stage = "check_fix"
+			request.CheckFailure, err = r.writeCheckFailure(ctx, worktree, dir, failure)
+			if err != nil {
+				return nil, err
+			}
+		}
+		result, err := r.agent.Launch(ctx, r.config, r.saved, request)
+		if err != nil {
+			return nil, err
 		}
 		if _, err := r.repo.AssertWorktree(ctx, r.saved); err != nil {
-			return false, err
+			return nil, err
 		}
 		r.saved["result"] = result
 		if result["status"] != "implemented" {
-			return false, errors.New("Нужны уточнения или устранение блокеров: " + blockers(result))
+			return result, errors.New("Нужны уточнения или устранение блокеров: " + blockers(result))
 		}
 		r.saved["phase"] = "implemented"
-		return true, nil
+		return result, nil
 	})
-	return err
 }

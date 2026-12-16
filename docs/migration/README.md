@@ -224,7 +224,7 @@ Implement the initial stages of `run`, including setup reuse, planning skips, pl
 
 Planning honors the saved skip decision and uses a separate read-only Codex session. Go checks the worktree and index even when planning fails or is interrupted. A mutation requires `--rerun`. The accepted `plan.md` is saved with a SHA-256 digest. A retry reuses that plan, and a missing or modified plan requires a new cycle. Coding saves blockers and verification limits in their original fields. A blocked or invalid coding result leaves the cycle ready for another coding attempt.
 
-After saving `implemented` and the reports, the Go preview exits 1 with a message to continue using the Python CLI. The Python CLI resumes with the saved worktree and plan. Mandatory checks begin in subtask 11. The differential tests compare both implementations through coding and cover handoffs in both directions. They normalize generated names, timings, Git index digests that depend on checkout timestamps, and the order of JSON keys within the Markdown profile.
+Subtask 10 introduced the `implemented` checkpoint. The Python CLI can resume with the saved worktree and plan. The differential tests exercise both implementations through coding and cover handoffs in both directions. They normalize generated names, timings, Git index digests that depend on checkout timestamps, and the order of JSON keys within the Markdown profile.
 
 ```sh
 go build -o build/dev-task-go ./cmd/dev-task
@@ -243,6 +243,20 @@ Verification on macOS arm64 with Python 3.12.16 and Go 1.27.4 covered all 221 Py
 Port checks, staging and snapshot validation, logs, and the independent check-repair budget.
 
 **Acceptance** Tests interrupt and resume a repair, preserve its attempt count and completed coding result, and rerun all required checks. Source or Git-state changes made by checks stop the workflow as in Python.
+
+**Status** Complete through the `verified` checkpoint. Go stages the candidate, checks the staged diff for whitespace errors and conflict markers, and runs the configured checks in order. It saves combined command logs and exit codes, including 124 for a timeout. Checks that change source, add non-ignored files, change the staged tree, or move the branch or HEAD stop verification. Passing checks save `checked_tree` and the check results.
+
+The workflow saves each repair attempt before launching Codex. Failed and interrupted repairs consume the separate check-repair budget and preserve the previous implementation result. A retry compares the current diff to the saved repair input. An unchanged candidate can rerun checks after an environment fix. A partial repair requires another repair attempt, including any new files in its input. After a successful repair, Go runs all required checks again. Python and Go can resume each other's interrupted repairs.
+
+After verification, the Go preview exits 1 with a message to continue with Python for task review. The preview saves the verified checkpoint and reports before exiting.
+
+```sh
+go build -o build/dev-task-go ./cmd/dev-task
+DEV_TASK_GO_BINARY="$PWD/build/dev-task-go" \
+  python3 -m unittest discover -s tests -p test_checks_differential.py -v
+```
+
+On macOS arm64 with Python 3.12.16 and Go 1.27.4, all 70 differential tests passed, including 10 check and repair comparisons. Go tests, the race detector, vet, and a Linux amd64 cross-build also passed. The Python reference suite covered 221 tests. One PR continuation test hit `Operation not permitted` during a fake Codex limit snapshot and passed on its own.
 
 ### 12. Complete local runs
 
