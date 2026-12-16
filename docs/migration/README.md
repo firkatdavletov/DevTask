@@ -272,6 +272,8 @@ Port task review, review repairs, and the remaining `run --local-only` orchestra
 
 Go validates saved review results before reusing them. If a saved result is incomplete, an uncommitted run can review the checked tree again. An unfinished repair with an invalid result stops and reports how to recover while preserving the repair history and budget.
 
+If the post-review snapshot check cannot start Git, times out, or cannot decode Git's output, the review is rejected and a normal `run` can retry it. Detected snapshot changes and nonzero Git exit statuses during verification still require `--rerun`, matching Python.
+
 P0–P2 findings consume the separate review-repair budget. Go saves each repair attempt before starting Codex. On success it invalidates the previous checks and review, runs all required checks, and reviews the new checked tree. A failed or interrupted repair preserves the accepted implementation result and can resume in either CLI with the same worktree and remaining budget. `--rerun` archives the previous cycle and resets both repair budgets.
 
 Go `run` without `--local-only` saves the completed local cycle and exits 1 with a message to continue publication through Python. Subtask 13 covers Go publication.

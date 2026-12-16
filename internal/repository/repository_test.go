@@ -95,6 +95,49 @@ func TestInvalidBaseStopsBeforeRemote(t *testing.T) {
 	}
 }
 
+func TestAssertUnchangedChecksDistinguishesMismatchesFromCaptureErrors(t *testing.T) {
+	saved := state.Data{"worktree": t.TempDir(), "branch": "feature/DEMO-1", "base_sha": "base"}
+	for _, test := range []struct {
+		name, command string
+		result        processes.Result
+		captureError  error
+	}{
+		{name: "changed head", command: "git rev-parse HEAD", result: processes.Result{Stdout: "other"}},
+		{name: "changed index", command: "git write-tree", result: processes.Result{Stdout: "other"}},
+		{name: "worktree probe failed", command: "git rev-parse --show-toplevel",
+			captureError: &os.PathError{Op: "fork/exec", Path: "git", Err: os.ErrPermission}},
+		{name: "tree probe timed out", command: "git write-tree", captureError: context.DeadlineExceeded},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			client := Client{Runner: captureRunner{capture: func(cmd processes.Command, _ bool) (processes.Result, error) {
+				command := strings.Join(cmd.Args, " ")
+				if command == test.command {
+					return test.result, test.captureError
+				}
+				output := map[string]string{
+					"git rev-parse --show-toplevel": saved["worktree"].(string),
+					"git branch --show-current":     "feature/DEMO-1",
+					"git rev-parse HEAD":            "base",
+				}
+				if value, ok := output[command]; ok {
+					return processes.Result{Stdout: value}, nil
+				}
+				t.Fatalf("unexpected command: %s", command)
+				return processes.Result{}, nil
+			}}}
+			err := client.AssertUnchangedChecks(t.Context(), saved, "checked", "")
+			var mismatch *SnapshotMismatch
+			if test.captureError == nil {
+				if !errors.As(err, &mismatch) {
+					t.Fatalf("expected snapshot mismatch, got %v", err)
+				}
+			} else if errors.As(err, &mismatch) || !errors.Is(err, test.captureError) {
+				t.Fatalf("expected capture error %v, got %v", test.captureError, err)
+			}
+		})
+	}
+}
+
 func TestPrepareCheckpointsBeforeCopyAndLocksGitWrites(t *testing.T) {
 	ctx := t.Context()
 	repo := t.TempDir()

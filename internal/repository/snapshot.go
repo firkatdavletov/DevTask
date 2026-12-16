@@ -21,6 +21,11 @@ type Snapshot struct {
 	Files  map[string]FileRecord `json:"files"`
 }
 
+// SnapshotMismatch reports a discrepancy between the worktree and saved state.
+type SnapshotMismatch struct{ message string }
+
+func (err *SnapshotMismatch) Error() string { return err.message }
+
 type FileRecord struct {
 	Kind   string  `json:"kind"`
 	Mode   *uint32 `json:"mode,omitempty"`
@@ -144,21 +149,21 @@ func (c Client) AssertUnchangedChecks(ctx context.Context, saved state.Data, exp
 		return err
 	}
 	if tree != expectedTree {
-		return errors.New(message)
+		return &SnapshotMismatch{message}
 	}
 	diff, err := c.capture(ctx, dir, true, "git", "diff", "--quiet")
 	if err != nil {
 		return err
 	}
 	if diff.ExitCode != 0 {
-		return errors.New(message)
+		return &SnapshotMismatch{message}
 	}
 	others, err := c.Git(ctx, dir, "ls-files", "--others", "--exclude-standard")
 	if err != nil {
 		return err
 	}
 	if others != "" {
-		return errors.New(message)
+		return &SnapshotMismatch{message}
 	}
 	return nil
 }

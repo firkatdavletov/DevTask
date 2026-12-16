@@ -18,11 +18,21 @@ def review_fixture(root, key, *, review_budget=3, **options):
     config = json.loads(path.read_text())
     config.update(max_fix_iterations=review_budget, codex_args=["--add-dir", str(root)])
     path.write_text(json.dumps(config))
+    git = root / "bin/git"
+    git.write_text(git.read_text().replace('if sys.argv[1:3] == ["remote", "get-url"]:', '''if sys.argv[1:] == ["write-tree"] and (root / "review-started").exists():
+    fault = os.environ.get("REVIEW_SNAPSHOT_FAULT")
+    if fault == "invalid-utf8":
+        sys.stdout.buffer.write(bytes([255]))
+        sys.exit(0)
+    if fault == "nonzero":
+        sys.exit(128)
+if sys.argv[1:3] == ["remote", "get-url"]:'''))
     fake = root / "bin/codex"
     fake.write_text(fake.read_text().replace('if is_review:\n    mode =', '''if is_review or stage == "review_fix":
     saved, = (root / "runs").glob("*/DEMO-1/state.json")
     (result_path.parent / "checkpoint.json").write_bytes(saved.read_bytes())
 if is_review:
+    (root / "review-started").touch()
     if os.environ.get("MUTATE_AND_INTERRUPT"):
         Path("app/name.txt").write_text("changed during review\\n")
     mode ='''))
@@ -162,6 +172,30 @@ class TaskReviewDifferentialTest(CheckComparison):
         self.assertEqual(stopped["requires_rerun"], "Review")
         self.assertIn("run --rerun", result["stderr"].decode())
         self.assertEqual(self.stages(result), ["planning", "coding", "review"])
+
+    def test_review_snapshot_output_error_can_retry_without_rerun(self):
+        args = (*INPUT_ARGS, "--local-only")
+        for command, diagnostic in ((PYTHON_CLI, "UnicodeDecodeError"), (self.go, "UTF-8")):
+            with self.subTest(command=command):
+                result, stderr = self.launch(command, args, [
+                    (command, GOOD | {"REVIEW_SNAPSHOT_FAULT": "invalid-utf8"}, [], 1, None),
+                ], GOOD, complexity="medium", timeout=10)
+                self.assertEqual(result["exit code"], 0, stderr)
+                saved, stopped = result[RUN + "state.json"], result["runs/step-1.json"]
+                self.assertNotIn("requires_rerun", stopped)
+                self.assertNotIn("reviewed_tree", stopped)
+                self.assertEqual(stopped["review_history"][-1]["status"], "failed")
+                self.assertIn(diagnostic, stopped["last_error"])
+                self.assertEqual(stopped["cycle_id"], saved["cycle_id"])
+                self.assertEqual(saved["reviewed_tree"], saved["checked_tree"])
+                self.assertEqual(self.stages(result), ["planning", "coding", "review", "review"])
+
+    def test_review_snapshot_git_exit_keeps_reference_rerun_behavior(self):
+        result = self.compare(phase="verified", env=GOOD | {"REVIEW_SNAPSHOT_FAULT": "nonzero"})
+        saved = result[RUN + "state.json"]
+        self.assertEqual(saved["requires_rerun"], "Review")
+        self.assertIn("Команда git write-tree завершилась с кодом 128", saved["last_error"])
+        self.assertNotIn("reviewed_tree", saved)
 
     def test_review_cannot_change_the_index_branch_or_head(self):
         for mode, message in (("mutate-index", "Review изменил исходники или index"),

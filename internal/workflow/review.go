@@ -8,8 +8,10 @@ import (
 	"path/filepath"
 
 	"github.com/firkatdavletov/DevTask/internal/codex"
+	"github.com/firkatdavletov/DevTask/internal/processes"
 	"github.com/firkatdavletov/DevTask/internal/progress"
 	"github.com/firkatdavletov/DevTask/internal/reports"
+	"github.com/firkatdavletov/DevTask/internal/repository"
 	"github.com/firkatdavletov/DevTask/internal/storage"
 )
 
@@ -137,7 +139,12 @@ func (r taskRun) reviewOnce(ctx context.Context, attempt string) (_ map[string]a
 	// Even an interrupted review may have changed the checked snapshot.
 	if err := r.repo.AssertUnchangedChecks(context.WithoutCancel(ctx), r.saved, checkedTree,
 		"Review изменил исходники или index. Проверьте изменения и выполните run --rerun."); err != nil {
-		r.saved["requires_rerun"] = "Review"
+		var mismatch *repository.SnapshotMismatch
+		var gitExit *processes.CommandError
+		// The Python workflow also requires a rerun when Git returns a nonzero status.
+		if errors.As(err, &mismatch) || errors.As(err, &gitExit) {
+			r.saved["requires_rerun"] = "Review"
+		}
 		return nil, err
 	}
 	if launchErr != nil {
