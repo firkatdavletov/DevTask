@@ -115,8 +115,7 @@ if mode == "always" or content != "fixed\\n":'''))
     git_command("config", "core.hooksPath", str(hooks_path))
 
 
-@unittest.skipUnless(os.getenv("DEV_TASK_GO_BINARY"), "set DEV_TASK_GO_BINARY for publication parity")
-class PublishDifferentialTest(CheckComparison):
+class PublicationComparison(CheckComparison):
     prepare_fixture = staticmethod(publish_fixture)
 
     @contextmanager
@@ -137,12 +136,12 @@ class PublishDifferentialTest(CheckComparison):
                 data = subprocess.check_output([REAL_GIT, "-C", str(alternate), "for-each-ref"])
                 (root / "runs" / "alternate-refs").write_bytes(data)
 
-    def compare_publication(self, *, args=PUBLISH, earlier=(), env=GOOD, outcome=0, phase="published", **fixture):
+    def compare_publication(self, *, args=PUBLISH, flags=(), earlier=(), env=GOOD, outcome=0, phase="published", **fixture):
         options = dict(complexity="medium", timeout=10, **fixture)
         observations = []
         for command in (PYTHON_CLI, self.go):
             steps = [(command, *step) for step in earlier]
-            observation, stderr = self.launch(command, args, steps, env, **options)
+            observation, stderr = self.launch(command, args, steps, env, flags, **options)
             self.assertEqual(observation["exit code"], outcome, stderr)
             self.assertEqual(observation[RUN + "state.json"]["phase"], phase)
             observations.append(observation)
@@ -154,9 +153,10 @@ class PublishDifferentialTest(CheckComparison):
         # Compare the full trace after accounting for the Go push safeguards
         # and the explicit upstream setup needed when pushing a commit SHA.
         saved = result[RUN + "state.json"]
-        commit = saved.get("commit_sha")
-        if not commit:
-            return result["calls"]
+        checkpoints = [saved, *(value for name, value in result.items()
+                                if name.startswith("runs/step-") and name.endswith(".json"))]
+        commits = {value["commit_sha"] for value in checkpoints if value.get("commit_sha")}
+        bases = {value.get("cycle_base_sha") for value in checkpoints}
         branch, remote = saved["branch"], saved["remote"]
         ref = "refs/heads/" + branch
 
@@ -164,23 +164,32 @@ class PublishDifferentialTest(CheckComparison):
             return (json.dumps([saved["worktree"], "git", *args]) + "\n").encode()
 
         lock = git("rev-parse", "--git-common-dir")
-        push = lock + b"".join((
-            git("rev-parse", "--show-toplevel"),
-            git("branch", "--show-current"),
-            git("rev-parse", "HEAD"),
-            git("remote", "get-url", "--push", "--all", remote),
-            git("push", remote, commit + "^{commit}:" + ref),
-        ))
         upstream = (git("config", "--local", "branch." + branch + ".remote", remote)
                     + git("config", "--local", "--replace-all", "branch." + branch + ".merge", ref))
-        calls = result["calls"].replace(push + upstream, push)
-        calls = calls.replace(push, lock + git("push", "-u", remote, "HEAD:" + ref))
-        return calls.replace(git("rev-parse", commit + "^{tree}"), git("rev-parse", "HEAD^{tree}"))
+        calls = result["calls"]
+        for commit in sorted(commits):
+            push = lock + b"".join((
+                git("rev-parse", "--show-toplevel"),
+                git("branch", "--show-current"),
+                git("rev-parse", "HEAD"),
+                git("remote", "get-url", "--push", "--all", remote),
+                git("push", remote, commit + "^{commit}:" + ref),
+            ))
+            calls = calls.replace(push + upstream, push)
+            calls = calls.replace(push, lock + git("push", "-u", remote, "HEAD:" + ref))
+            # A continuation can read a previous commit's tree to detect a
+            # no-change cycle. A successful check of HEAD's tree reads status next.
+            suffix = git("status", "--porcelain") if commit in bases else b""
+            calls = calls.replace(git("rev-parse", commit + "^{tree}") + suffix, git("rev-parse", "HEAD^{tree}") + suffix)
+        return calls
 
     def commands(self, result, executable):
         return [args for line in result["calls"].splitlines()
                 if line.startswith(b"[") and (args := json.loads(line))[1] == executable]
 
+
+@unittest.skipUnless(os.getenv("DEV_TASK_GO_BINARY"), "set DEV_TASK_GO_BINARY for publication parity")
+class PublishDifferentialTest(PublicationComparison):
     def assert_published_once(self, result):
         state = result[RUN + "state.json"]
         self.assertEqual(state["phase"], "published")

@@ -53,13 +53,37 @@ func (r taskRun) publishCheckedTree(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	commit, _ := r.saved["commit_sha"].(string)
+	continuation := r.saved["continuation"] == true
+	if continuation {
+		if pr == nil {
+			return errors.New("Сохранённый PR не найден; создание нового PR отключено.")
+		}
+		if err := r.repo.AssertPublishedRemote(ctx, r.config, r.saved); err != nil {
+			return err
+		}
+		if commit == "" {
+			base, _ := r.saved["cycle_base_sha"].(string)
+			baseTree, err := r.repo.Git(ctx, worktree, "rev-parse", base+"^{tree}")
+			if err != nil {
+				return err
+			}
+			if tree == baseTree {
+				r.saved["phase"], r.saved["commit_sha"], r.saved["cycle_outcome"] = "published", base, "no_changes"
+				if err := r.saved.Save(r.statePath); err != nil {
+					return err
+				}
+				progress.Emit(ctx, progress.Event{Message: fmt.Sprintf("Изменений нет. Draft PR: %s", pr["url"])})
+				return nil
+			}
+		}
+	}
 	result, _ := r.saved["result"].(map[string]any)
 	checks, _ := r.saved["checks"].([]commandResult)
 	bodyPath := filepath.Join(r.dir, "pr-body.md")
 	if err := storage.WriteText(bodyPath, prBody(r.card, result, checks)); err != nil {
 		return err
 	}
-	commit, _ := r.saved["commit_sha"].(string)
 	if commit == "" {
 		attempt, _ := r.saved["last_attempt"].(string)
 		message, err := r.commitMessage(ctx, attempt, tree)
@@ -96,6 +120,14 @@ func (r taskRun) publishCheckedTree(ctx context.Context) error {
 	}
 	if status != "" {
 		return errors.New(hookChangedSnapshot)
+	}
+	if continuation {
+		if err := r.requireSavedPR(ctx); err != nil {
+			return err
+		}
+		if err := r.repo.AssertPublishedRemote(ctx, r.config, r.saved); err != nil {
+			return err
+		}
 	}
 	base, _ := r.saved["base"].(string)
 	branch, _ := r.saved["branch"].(string)
