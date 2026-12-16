@@ -53,20 +53,13 @@ func runTask(ctx context.Context, runner codex.Runner, cfg inputs.Config, env in
 	defer release()
 
 	var profile inputs.Profile
-	switch {
-	case storage.IsFile(r.statePath):
-		saved, err := state.Load(r.statePath)
-		if err != nil {
-			return err
+	if !storage.IsFile(r.statePath) {
+		switch {
+		case options.ContinuePR:
+			return errors.New("Для --continue-pr нужно сохранённое состояние опубликованной задачи.")
+		case publishOnly:
+			return errors.New("Сначала выполните run.")
 		}
-		if options.ContinuePR || (saved["continuation"] == true && saved["phase"] != "published") {
-			return errors.New("Работа с опубликованным Draft PR пока недоступна в Go.")
-		}
-	case options.ContinuePR:
-		return errors.New("Для --continue-pr нужно сохранённое состояние опубликованной задачи.")
-	case publishOnly:
-		return errors.New("Сначала выполните run.")
-	default:
 		profile, err = cfg.ResolveProfile(card)
 		if err != nil {
 			return err
@@ -80,7 +73,7 @@ func runTask(ctx context.Context, runner codex.Runner, cfg inputs.Config, env in
 		return err
 	}
 
-	alreadyPublished := r.saved["phase"] == "published"
+	alreadyPublished := r.saved["phase"] == "published" && !options.ContinuePR
 	err = r.runCycle(ctx, profile, options)
 	if err != nil {
 		_, r.saved["last_error"] = codex.FailureDetails(err)
@@ -112,15 +105,27 @@ func runTask(ctx context.Context, runner codex.Runner, cfg inputs.Config, env in
 }
 
 func (r taskRun) runCycle(ctx context.Context, profile inputs.Profile, options Options) error {
+	published := r.saved["phase"] == "published"
+	newContinuation := published && options.ContinuePR
+	if options.ContinuePR || (!published && r.saved["continuation"] == true) {
+		if err := r.checkContinuation(ctx, newContinuation); err != nil {
+			return err
+		}
+	}
+	if !newContinuation {
+		if err := r.saved.Migrate(); err != nil {
+			return err
+		}
+	}
 	digest := storage.TextDigest(r.card.Text)
-	if previous, _ := r.saved["card_sha"].(string); previous != "" && previous != digest {
+	if previous, _ := r.saved["card_sha"].(string); !newContinuation && previous != "" && previous != digest {
 		commit, _ := r.saved["commit_sha"].(string)
 		if !options.Rerun || commit != "" {
 			return errors.New("Карточка изменилась. До коммита используйте run --rerun; для опубликованного Draft PR — run --continue-pr. " +
 				"Если новый коммит ещё не опубликован, сначала завершите publish с прежней карточкой.")
 		}
 	}
-	if r.saved["phase"] == "published" {
+	if published && !newContinuation {
 		pr, err := r.findPR(ctx)
 		if err != nil {
 			return err
@@ -141,15 +146,23 @@ func (r taskRun) runCycle(ctx context.Context, profile inputs.Profile, options O
 			return err
 		}
 	}
-	legacy, err := r.config.LegacyTextProfile()
-	if err != nil {
-		return err
-	}
-	if err := r.saved.ConfigureCycle(r.dir, state.CycleOptions{
-		Profile: profile, LegacyText: &legacy, Setup: r.config.Setup,
+	cycle := state.CycleOptions{
+		Profile: profile, Setup: r.config.Setup,
 		Rerun: options.Rerun, SkipPlanning: options.SkipPlanning, SkipReview: options.SkipReview,
-	}); err != nil {
-		return err
+	}
+	if newContinuation {
+		if err := r.saved.BeginContinuation(r.dir, cycle); err != nil {
+			return err
+		}
+	} else {
+		legacy, err := r.config.LegacyTextProfile()
+		if err != nil {
+			return err
+		}
+		cycle.LegacyText = &legacy
+		if err := r.saved.ConfigureCycle(r.dir, cycle); err != nil {
+			return err
+		}
 	}
 	if err := r.saved.Migrate(); err != nil {
 		return err

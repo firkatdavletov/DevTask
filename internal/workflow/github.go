@@ -17,7 +17,18 @@ func (r taskRun) github(ctx context.Context, dir string, args ...string) (string
 	return strings.TrimSpace(result.Stdout), err
 }
 
+func (r taskRun) hasSavedPR() bool {
+	pr, _ := r.saved["pr"].(map[string]any)
+	number, _ := pr["number"].(json.Number)
+	id, err := number.Int64()
+	url, _ := pr["url"].(string)
+	return err == nil && id > 0 && strings.TrimSpace(url) != ""
+}
+
 func (r taskRun) findPR(ctx context.Context) (map[string]any, error) {
+	if r.saved["continuation"] == true && !r.hasSavedPR() {
+		return nil, errors.New("В состоянии отсутствуют номер или URL сохранённого PR.")
+	}
 	branch, _ := r.saved["branch"].(string)
 	output, err := r.github(ctx, r.config.Repo, "pr", "list", "--head", branch, "--state", "all",
 		"--json", "number,url,baseRefName,headRefName,state,isDraft,isCrossRepository", "--limit", "100")

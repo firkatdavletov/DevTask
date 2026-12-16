@@ -62,7 +62,7 @@ func (r taskRun) launchReviewFix(ctx context.Context, attempt string) (err error
 	if err := os.Mkdir(dir, 0777); err != nil {
 		return err
 	}
-	if _, err := r.repo.Git(ctx, worktree, "add", "--all"); err != nil {
+	if _, err := r.stageWorktree(ctx, worktree, false); err != nil {
 		return err
 	}
 	diff, err := r.taskDiff(ctx, worktree)

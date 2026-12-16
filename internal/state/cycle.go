@@ -4,10 +4,12 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"path/filepath"
 	"reflect"
 	"time"
 
 	"github.com/firkatdavletov/DevTask/internal/inputs"
+	"github.com/firkatdavletov/DevTask/internal/storage"
 )
 
 type CycleOptions struct {
@@ -24,6 +26,36 @@ func agentFields(agent *inputs.AgentProfile) any {
 	return map[string]any{"model": agent.Model, "effort": agent.Effort}
 }
 
+func cycleProfile(profile inputs.Profile) map[string]any {
+	return map[string]any{
+		"complexity": profile.Complexity,
+		"planning":   agentFields(profile.Planning),
+		"coding":     agentFields(&profile.Coding),
+		"review":     agentFields(profile.Review),
+		"text":       agentFields(&profile.Text),
+	}
+}
+
+// BeginContinuation archives the validated published cycle and starts the next
+// one at the published commit, keeping the original base and PR identity.
+func (data Data) BeginContinuation(runDir string, options CycleOptions) error {
+	if err := data.Migrate(); err != nil {
+		return err
+	}
+	previousCard, err := storage.ReadText(filepath.Join(runDir, "task.md"))
+	if err != nil {
+		return err
+	}
+	if err := data.ArchiveCycle(runDir); err != nil {
+		return err
+	}
+	data["continuation"], data["cycle_base_sha"], data["previous_card_text"] = true, data["commit_sha"], previousCard
+	delete(data, "commit_sha")
+	delete(data, "last_staged_tree")
+	data.resetCycle(options, cycleProfile(options.Profile))
+	return nil
+}
+
 // ConfigureCycle recovers the execution settings of a legacy cycle or resets
 // an uncommitted cycle on --rerun. Call Migrate afterwards to finalize v4.
 func (data Data) ConfigureCycle(runDir string, options CycleOptions) error {
@@ -31,15 +63,16 @@ func (data Data) ConfigureCycle(runDir string, options CycleOptions) error {
 	if err != nil {
 		return err
 	}
-	profile := map[string]any{
-		"complexity": options.Profile.Complexity,
-		"planning":   agentFields(options.Profile.Planning),
-		"coding":     agentFields(&options.Profile.Coding),
-		"review":     agentFields(options.Profile.Review),
-		"text":       agentFields(&options.Profile.Text),
-	}
+	profile := cycleProfile(options.Profile)
 	if options.Rerun {
-		return data.resetCycle(runDir, options, profile)
+		if truthy(data["commit_sha"]) {
+			return errors.New("После коммита --rerun отключён. Используйте publish.")
+		}
+		if err := data.ArchiveCycle(runDir); err != nil {
+			return err
+		}
+		data.resetCycle(options, profile)
+		return nil
 	}
 	if marker := data["requires_rerun"]; truthy(marker) {
 		return fmt.Errorf("%v изменил рабочий снимок. Проверьте изменения и выполните run --rerun.", marker)
@@ -113,13 +146,7 @@ func (data Data) ConfigureCycle(runDir string, options CycleOptions) error {
 	return nil
 }
 
-func (data Data) resetCycle(runDir string, options CycleOptions, profile map[string]any) error {
-	if truthy(data["commit_sha"]) {
-		return errors.New("После коммита --rerun отключён. Используйте publish.")
-	}
-	if err := data.ArchiveCycle(runDir); err != nil {
-		return err
-	}
+func (data Data) resetCycle(options CycleOptions, profile map[string]any) {
 	maps.Copy(data, map[string]any{
 		"phase": "prepared", "execution_profile": profile, "workflow_version": CurrentVersion,
 		"cycle_id": newCycleID(), "setup_completed": false, "coding_started": false,
@@ -134,7 +161,6 @@ func (data Data) resetCycle(runDir string, options CycleOptions, profile map[str
 		delete(data, key)
 	}
 	data.setPlanning(skipReason("--skip-planning", options.SkipPlanning, options.Profile.Planning == nil))
-	return nil
 }
 
 func skipReason(flag string, requested, disabled bool) any {

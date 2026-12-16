@@ -114,6 +114,7 @@ class RunComparison(unittest.TestCase):
     maxDiff = 2500
     prepare_fixture = staticmethod(fixture)
     run_flags = ()
+    driver = DRIVER
 
     @property
     def go(self):
@@ -137,7 +138,7 @@ class RunComparison(unittest.TestCase):
             (root / "runs" / file.name).write_bytes(file.read_bytes())
 
     def launch(self, command, args, earlier, env, flags=(), **options):
-        driver = (sys.executable, "-c", DRIVER, json.dumps(earlier), json.dumps(command), json.dumps(env), json.dumps(flags))
+        driver = (sys.executable, "-c", self.driver, json.dumps(earlier), json.dumps(command), json.dumps(env), json.dumps(flags))
         options.setdefault("setup_command", "fixture-setup")
         observed = observe(driver, args, lambda root, key: self.prepare_fixture(root, key, **options),
                            before_run=self.capture_worktree)

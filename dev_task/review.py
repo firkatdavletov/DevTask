@@ -23,7 +23,7 @@ from .repository import (
     assert_scope,
     assert_unchanged_checks,
     assert_worktree,
-    git,
+    stage_worktree,
     task_changed_paths,
 )
 from .storage import write_json
@@ -113,7 +113,7 @@ def fix_review_findings(config, state, task_text, card_path, attempt, state_path
     directory = attempt / f"review-fix-{count + 1}"
     directory.mkdir()
     diff_path = directory / "current.diff"
-    git(worktree, "add", "--all")
+    stage_worktree(worktree, state)
     diff_path.write_text(capture(["git", "diff", "--binary", "--no-renames", state["base_sha"]], worktree).stdout,
                          encoding="utf-8")
     findings_path = directory / "review-failure.json"

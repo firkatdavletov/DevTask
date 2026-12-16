@@ -109,6 +109,7 @@ def publish(config, state, card, run_dir, state_path):
         assert_published_remote(config, state)
         if not state.get("commit_sha") and state["checked_tree"] == git(worktree, "rev-parse", state["cycle_base_sha"] + "^{tree}"):
             state.update(phase="published", commit_sha=state["cycle_base_sha"], cycle_outcome="no_changes")
+            state.pop("last_staged_tree", None)
             write_json(state_path, state)
             emit("Изменений нет. Draft PR: " + existing["url"])
             return
@@ -131,9 +132,20 @@ def publish(config, state, card, run_dir, state_path):
             not git(worktree, "status", "--porcelain"), "Git hook изменил проверенный снимок. Публикация остановлена.")
     if state.get("continuation"):
         require(find_pr(config, state) is not None, "Сохранённый PR не найден.")
-        assert_published_remote(config, state)
     with step('Отправка ветки в Git'), git_write_lock(worktree):
-        git(worktree, "push", "-u", config["remote"], f"HEAD:refs/heads/{state['branch']}")
+        branch = state["branch"]
+        ref = f"refs/heads/{branch}"
+        if state.get("continuation"):
+            expected = assert_published_remote(config, state)
+            commit = state["commit_sha"]
+            # A lease checks the remote ref but can allow a non-fast-forward.
+            ancestor = capture(["git", "merge-base", "--is-ancestor", "--", expected, commit], worktree, ok=False)
+            require(ancestor.returncode == 0, "Коммит не продолжает удалённую ветку. Проверьте историю вручную.")
+            git(worktree, "push", f"--force-with-lease={ref}:{expected}", config["remote"], f"{commit}^{{commit}}:{ref}")
+            git(worktree, "config", "--local", f"branch.{branch}.remote", config["remote"])
+            git(worktree, "config", "--local", "--replace-all", f"branch.{branch}.merge", ref)
+        else:
+            git(worktree, "push", "-u", config["remote"], f"HEAD:{ref}")
     if existing:
         pr = existing
     else:
@@ -143,5 +155,6 @@ def publish(config, state, card, run_dir, state_path):
         pr = find_pr(config, state)
         require(pr is not None, "PR создан, но не найден повторным запросом. Повторите publish.")
     state.update(phase="published", pr=pr, last_published_sha=state["commit_sha"], cycle_outcome="published")
+    state.pop("last_staged_tree", None)
     write_json(state_path, state)
     emit("Draft PR: " + pr["url"])

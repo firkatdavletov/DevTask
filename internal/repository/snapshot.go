@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/firkatdavletov/DevTask/internal/inputs"
 	"github.com/firkatdavletov/DevTask/internal/state"
 	"github.com/firkatdavletov/DevTask/internal/storage"
 )
@@ -109,8 +111,13 @@ func paths(raw string) []string {
 }
 
 func (c Client) ChangedPaths(ctx context.Context, dir, base string) ([]string, error) {
+	return c.changedPaths(ctx, dir, base)
+}
+
+func (c Client) changedPaths(ctx context.Context, dir string, revisions ...string) ([]string, error) {
 	// Check both sides of renames so moving a forbidden file cannot hide it.
-	tracked, err := c.capture(ctx, dir, false, "git", "diff", "--no-renames", "--name-only", "-z", base)
+	args := []string{"diff", "--no-renames", "--name-only", "-z"}
+	tracked, err := c.CaptureGit(ctx, dir, false, append(args, revisions...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -134,6 +141,46 @@ func (c Client) TaskChangedPaths(ctx context.Context, dir string, saved state.Da
 	all := append(task, cycle...)
 	slices.Sort(all)
 	return slices.Compact(all), nil
+}
+
+// AssertContinuationIndex checks staged paths independently of the working
+// files and protects staged edits that the next git add would overwrite.
+func (c Client) AssertContinuationIndex(ctx context.Context, dir string, cfg inputs.Config, previousTree string) error {
+	diff := []string{"diff", "--no-renames", "--name-only", "-z"}
+	staged, err := c.CaptureGit(ctx, dir, false, append(diff, "--cached", "HEAD")...)
+	if err != nil {
+		return err
+	}
+	stagedPaths := paths(staged.Stdout)
+	if err := AssertScope(cfg, stagedPaths); err != nil || len(stagedPaths) == 0 {
+		return err
+	}
+	if previousTree != "" {
+		// Edits to files previously staged by DevTask are normal on resume.
+		manual, err := c.CaptureGit(ctx, dir, false, append(diff, "--cached", previousTree)...)
+		if err != nil {
+			return err
+		}
+		manualPaths := paths(manual.Stdout)
+		stagedPaths = slices.DeleteFunc(stagedPaths, func(name string) bool {
+			_, found := slices.BinarySearch(manualPaths, name)
+			return !found
+		})
+	}
+	if len(stagedPaths) == 0 {
+		return nil
+	}
+	// A staged deletion can also conflict with a recreated, untracked file.
+	unstaged, err := c.changedPaths(ctx, dir)
+	if err != nil {
+		return err
+	}
+	for _, name := range stagedPaths {
+		if _, found := slices.BinarySearch(unstaged, name); found {
+			return fmt.Errorf("Staged и unstaged изменения различаются: %s. Согласуйте файлы и index перед продолжением.", name)
+		}
+	}
+	return nil
 }
 
 func (c Client) AssertUnchangedChecks(ctx context.Context, saved state.Data, expectedTree, message string) error {

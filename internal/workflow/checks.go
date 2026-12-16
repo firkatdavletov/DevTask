@@ -85,10 +85,7 @@ func (r taskRun) verify(ctx context.Context, dir string) ([]commandResult, error
 		return nil, err
 	}
 	// Stage the candidate and verify that checks leave it intact.
-	if _, err := r.repo.Git(ctx, worktree, "add", "--all"); err != nil {
-		return nil, err
-	}
-	tree, err := r.repo.Git(ctx, worktree, "write-tree")
+	tree, err := r.stageWorktree(ctx, worktree, true)
 	if err != nil {
 		return nil, err
 	}
@@ -127,4 +124,21 @@ func (r taskRun) verify(ctx context.Context, dir string) ([]commandResult, error
 	}
 	r.saved["checks"], r.saved["checked_tree"] = evidence, tree
 	return evidence, nil
+}
+
+// Record the last index written by DevTask so continuation can distinguish its
+// own staged files from changes staged by the user between invocations.
+func (r taskRun) stageWorktree(ctx context.Context, worktree string, checks bool) (string, error) {
+	if _, err := r.repo.Git(ctx, worktree, "add", "--all"); err != nil {
+		return "", err
+	}
+	continuation := r.saved["continuation"] == true
+	if !checks && !continuation {
+		return "", nil
+	}
+	tree, err := r.repo.Git(ctx, worktree, "write-tree")
+	if err == nil && continuation {
+		r.saved["last_staged_tree"] = tree
+	}
+	return tree, err
 }

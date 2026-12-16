@@ -326,6 +326,22 @@ Port `--continue-pr`, including the existing Draft PR, worktree edits, cycle his
 
 **Acceptance** Tests cover a no-change cycle, remote divergence, interrupted continuation, and local-only continuation followed by `publish`. Both implementations can resume the same persisted continuation.
 
+**Status** Complete. Go `run --continue-pr` starts from the last published commit in the existing worktree. Before archiving the cycle, it checks the saved Draft PR identity, the remote branch tip, the local HEAD, and the scope of existing edits. The new cycle uses the updated card and saves the previous card and results in the cycle history. Review uses the original PR base. The commit message uses the diff from the start of the current cycle.
+
+An unfinished cycle can resume with `run` or `run --continue-pr`. `run --local-only --continue-pr` pauses before committing, and `publish` reruns checks before updating the existing PR branch. Publication rechecks the PR and remote before pushing. If a previous push reached the remote, the next attempt reuses the saved commit. When the checked tree matches the current cycle's starting tree, the cycle records `no_changes` and returns the existing PR URL without a commit or push.
+
+Both CLIs validate staged paths separately and stop if a manually staged version would be overwritten by the working copy. Active cycles record the last tree staged by DevTask so users can edit those files and resume. Resuming requires the saved PR number and URL. Pushes require a fast-forward and use an explicit lease on the validated remote tip to reject concurrent branch rewinds or deletion.
+
+The continuation comparisons use an isolated bare Git remote and fake GitHub and Codex commands. They compare exit codes, progress, checkpoints, reports, diffs, Git refs, and command order. They cover staged edits, remote branch changes during push, missing PR identity, and interrupted review resumed in both directions between Python and Go.
+
+```sh
+go build -o build/dev-task-go ./cmd/dev-task
+DEV_TASK_GO_BINARY="$PWD/build/dev-task-go" \
+  python3 -m unittest discover -s tests -p test_continue_pr_differential.py -v
+```
+
+Verification on macOS arm64 with Python 3.12.16 and Go 1.27.4 covered all 221 Python reference tests and 109 differential tests. The hook-mutation and no-change cases passed on rerun after a correction to the Git trace comparison. Go tests, race detection, vet, and a Linux amd64 cross-build passed.
+
 ### 15. Verify interoperability and release
 
 **Prerequisites** Subtasks 9 and 14.

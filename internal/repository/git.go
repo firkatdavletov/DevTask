@@ -119,14 +119,21 @@ func (c Client) remoteBranch(ctx context.Context, cfg inputs.Config, branch stri
 }
 
 func (c Client) AssertPublishedRemote(ctx context.Context, cfg inputs.Config, saved state.Data) error {
+	_, err := c.PublishedRemoteTip(ctx, cfg, saved)
+	return err
+}
+
+// PublishedRemoteTip accepts the last published commit or the saved commit
+// from a push whose response may have been lost.
+func (c Client) PublishedRemoteTip(ctx context.Context, cfg inputs.Config, saved state.Data) (string, error) {
 	branch, _ := saved["branch"].(string)
 	out, err := c.remoteBranch(ctx, cfg, branch)
 	if err != nil {
-		return err
+		return "", err
 	}
 	fields := strings.Fields(out)
 	if len(fields) == 0 || (fields[0] != saved["last_published_sha"] && fields[0] != saved["commit_sha"]) {
-		return errors.New("Удалённая ветка изменилась или отсутствует. Проверьте историю вручную.")
+		return "", errors.New("Удалённая ветка изменилась или отсутствует. Проверьте историю вручную.")
 	}
-	return nil
+	return fields[0], nil
 }
