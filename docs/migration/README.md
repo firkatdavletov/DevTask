@@ -276,7 +276,7 @@ If the post-review snapshot check cannot start Git, times out, or cannot decode 
 
 P0–P2 findings consume the separate review-repair budget. Go saves each repair attempt before starting Codex. On success it invalidates the previous checks and review, runs all required checks, and reviews the new checked tree. A failed or interrupted repair preserves the accepted implementation result and can resume in either CLI with the same worktree and remaining budget. `--rerun` archives the previous cycle and resets both repair budgets.
 
-Go `run` without `--local-only` saves the completed local cycle and exits 1 with a message to continue publication through Python. Subtask 13 covers Go publication.
+Subtask 13 connects the completed local cycle to publication when `run` omits `--local-only`.
 
 The differential tests compare exit codes, console output, checked diffs, review and repair checkpoints, reports, Git state, and command order. They compare the JSON embedded in Markdown by value because Go sorts object keys. The interruption cases verify that Python and Go can resume each other's review repairs.
 
@@ -297,6 +297,24 @@ Verification on macOS arm64 with Python 3.12.16 and Go 1.27.4 passed all 221 Pyt
 Port checked-tree validation, commit-message generation and reuse, Git hooks, push, and Draft PR lookup and creation. Support both `publish` and automatic publication after `run`.
 
 **Acceptance** Tests use a local bare remote and fake GitHub commands. Failed push, commit hook failure, and a lost PR response can be retried without duplicate commits or PRs. Changes to the checked snapshot prevent publication.
+
+**Status** Complete. Go publishes automatically after `run` and supports `publish` from a saved local cycle. Standalone publication reruns the configured checks and requires current review approval or a saved review skip. It uses the saved text profile to generate a Russian commit subject from the checked diff and reuses the validated message for the same issue, tree, and cycle base.
+
+Go runs Git hooks and records their combined output in `commit.log`. It relocates the repository's own absolute `githooks` path to the task worktree for the commit. It saves the commit before pushing and looks up an existing open, same-repository Draft PR before creating one. Retries reuse the saved commit after a push failure and recover the existing PR after a lost create response. A repeated command checks the saved PR identity and returns the existing URL.
+
+Go retains the commit message's checked tree as a publication guard across retries. If a hook commits a different tree, fresh checks and a saved review skip in Python can let that commit through on retry. Go continues to block publication of that commit. PR continuation is tracked in subtask 14.
+
+Under the Git write lock, Go rechecks the worktree's branch and HEAD and validates every effective push URL from that worktree. It pushes the saved commit SHA and sets the branch's upstream after the push succeeds.
+
+The publication tests compare exit codes, progress output, PR bodies, commit and session logs, checkpoints, reports, Git refs, and command order. They also resume publication in both directions between the Python and Go CLIs after a lost PR response.
+
+```sh
+go build -o build/dev-task-go ./cmd/dev-task
+DEV_TASK_GO_BINARY="$PWD/build/dev-task-go" \
+  python3 -m unittest discover -s tests -p test_publish_differential.py -v
+```
+
+Verification on macOS arm64 with Python 3.12.16 and Go 1.27.4 passed all 95 tests in the differential suite, including 11 publication cases. Go tests, race detection, vet, and a Linux amd64 cross-build passed. The Python reference suite covered 221 tests. One continuation test hit `Operation not permitted` during a fake Codex limit snapshot and passed on an isolated rerun.
 
 ### 14. Deliver PR continuation
 

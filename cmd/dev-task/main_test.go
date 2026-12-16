@@ -3,12 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/firkatdavletov/DevTask/internal/inputs"
 )
 
 func TestArgumentExitCodes(t *testing.T) {
@@ -59,21 +55,5 @@ func TestHelpStopsArgumentParsing(t *testing.T) {
 		if code != 0 || stdout.String() != help || stderr.Len() != 0 {
 			t.Errorf("%q: exit = %d, stdout = %q, stderr = %q", argv, code, &stdout, &stderr)
 		}
-	}
-}
-
-func TestPublishPreviewValidatesCheckpointWithoutWritingIt(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "state.json")
-	original := []byte(`{"workflow_version":2,"phase":"verified","base_sha":"base","worktree":"old-path"}`)
-	if err := os.WriteFile(path, original, 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := validatePublishCycle(invocation{RunDir: dir, Card: inputs.Card{Complexity: "medium"}}); err != nil {
-		t.Fatal(err)
-	}
-	got, err := os.ReadFile(path)
-	if err != nil || !bytes.Equal(got, original) {
-		t.Fatalf("preview changed checkpoint: %q, %v", got, err)
 	}
 }

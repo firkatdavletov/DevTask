@@ -180,6 +180,11 @@ func validateCommit(v object) error {
 		return errors.New("Некорректный результат генерации сообщения коммита.")
 	}
 	s, _ := v["subject"].(string)
+	return ValidateCommitSubject(s)
+}
+
+// ValidateCommitSubject also checks saved subjects before a commit retry.
+func ValidateCommitSubject(s string) error {
 	if strings.TrimSpace(s) != s || utf8.RuneCountInString(s) > 160 || control.MatchString(s) || !russian.MatchString(s) || jiraPrefix.MatchString(s) {
 		return errors.New("Сообщение коммита: нужна одна строка на русском до 160 символов без номера Jira.")
 	}

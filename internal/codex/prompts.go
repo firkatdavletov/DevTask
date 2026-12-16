@@ -5,10 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
-	"strings"
 
 	"github.com/firkatdavletov/DevTask/internal/inputs"
 	"github.com/firkatdavletov/DevTask/internal/state"
+	"github.com/firkatdavletov/DevTask/internal/storage"
 )
 
 // Request describes a single session. The workflow owns the referenced plan,
@@ -18,18 +18,6 @@ type Request struct {
 	Directory                 string
 	CardPath, TaskText, Title string
 	CheckFailure              json.RawMessage
-}
-
-func pathList(paths []string) string {
-	items := make([]string, len(paths))
-	for i, path := range paths {
-		var b strings.Builder
-		encoder := json.NewEncoder(&b)
-		encoder.SetEscapeHTML(false)
-		_ = encoder.Encode(path)
-		items[i] = strings.TrimSuffix(b.String(), "\n")
-	}
-	return "[" + strings.Join(items, ", ") + "]"
 }
 
 func (r Request) prompt(cfg inputs.Config, saved state.Data, runDir string) (string, error) {
@@ -49,7 +37,7 @@ func (r Request) prompt(cfg inputs.Config, saved state.Data, runDir string) (str
 		return fmt.Sprintf(planningPrompt, saved["base_sha"], continuation, filepath.Dir(r.CardPath), r.CardPath, r.TaskText), nil
 	case "coding", "check_fix":
 		text := fmt.Sprintf(codingPrompt, saved["branch"], saved["base"], filepath.Dir(r.CardPath), resultContract,
-			plan, continuation, pathList(cfg.AllowPaths), pathList(cfg.DenyPaths), r.TaskText)
+			plan, continuation, storage.JSONStringList(cfg.AllowPaths), storage.JSONStringList(cfg.DenyPaths), r.TaskText)
 		if r.Stage == "check_fix" {
 			var checks bytes.Buffer
 			if err := json.Indent(&checks, r.CheckFailure, "", "  "); err != nil {
@@ -66,7 +54,7 @@ func (r Request) prompt(cfg inputs.Config, saved state.Data, runDir string) (str
 		return fmt.Sprintf(reviewPrompt, r.CardPath, saved["base_sha"], plan, continuation, path("checked.diff"), path("review-context.json"), r.TaskText), nil
 	case "review_fix":
 		return fmt.Sprintf(reviewFixPrompt, path("review-failure.json"), path("current.diff"), plan, continuation,
-			pathList(cfg.AllowPaths), pathList(cfg.DenyPaths), resultContract, r.TaskText), nil
+			storage.JSONStringList(cfg.AllowPaths), storage.JSONStringList(cfg.DenyPaths), resultContract, r.TaskText), nil
 	case "commit_message":
 		result, _ := saved["result"].(object)
 		return fmt.Sprintf(commitPrompt, path("checked.diff"), r.Title, result["summary"]), nil

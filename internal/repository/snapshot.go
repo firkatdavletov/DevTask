@@ -144,26 +144,31 @@ func (c Client) AssertUnchangedChecks(ctx context.Context, saved state.Data, exp
 	if message == "" {
 		message = "Проверки изменили исходники или index. Проверьте diff и повторите запуск."
 	}
+	return c.AssertCheckedTree(ctx, dir, expectedTree, message, message)
+}
+
+// AssertCheckedTree compares the index and working files to the checked tree.
+func (c Client) AssertCheckedTree(ctx context.Context, dir, expectedTree, indexMessage, filesMessage string) error {
 	tree, err := c.Git(ctx, dir, "write-tree")
 	if err != nil {
 		return err
 	}
 	if tree != expectedTree {
-		return &SnapshotMismatch{message}
+		return &SnapshotMismatch{indexMessage}
 	}
 	diff, err := c.capture(ctx, dir, true, "git", "diff", "--quiet")
 	if err != nil {
 		return err
 	}
 	if diff.ExitCode != 0 {
-		return &SnapshotMismatch{message}
+		return &SnapshotMismatch{filesMessage}
 	}
 	others, err := c.Git(ctx, dir, "ls-files", "--others", "--exclude-standard")
 	if err != nil {
 		return err
 	}
 	if others != "" {
-		return &SnapshotMismatch{message}
+		return &SnapshotMismatch{filesMessage}
 	}
 	return nil
 }

@@ -22,7 +22,10 @@ from pathlib import Path
 earlier, command, final_env, final_flags = map(json.loads, sys.argv[1:5])
 root = Path(os.environ["TEST_ROOT"])
 for i, (previous, env, flags, code, edit) in enumerate(earlier, 1):
-    result = subprocess.run([*previous, *sys.argv[5:], *flags],
+    args = sys.argv[5:]
+    if flags and flags[0] in ("run", "publish"):
+        args[0], *flags = flags
+    result = subprocess.run([*previous, *args, *flags],
                             env=os.environ | env, capture_output=True)
     assert result.returncode == code, (result.returncode, result.stdout, result.stderr)
     path, = (root / "runs").glob("*/DEMO-1/state.json")
@@ -140,12 +143,16 @@ class RunComparison(unittest.TestCase):
                            before_run=self.capture_worktree)
         attempts = sorted({match for value in observed.values() if isinstance(value, bytes)
                            for match in re.findall(rb"attempt-\d+", value)})
+        messages = sorted({match for value in observed.values() if isinstance(value, bytes)
+                           for match in re.findall(rb"commit-message-\d+", value)})
         state = json.loads(observed[RUN + "state.json"])
         cycles = sorted({state["cycle_id"], *(cycle["cycle_id"] for cycle in state.get("cycle_history", []))})
 
         def normalize(data):
             for i, value in enumerate(attempts, 1):
                 data = data.replace(value, f"attempt-{i}".encode())
+            for i, value in enumerate(messages, 1):
+                data = data.replace(value, f"commit-message-{i}".encode())
             for i, value in enumerate(cycles, 1):
                 data = data.replace(value.encode(), f"cycle-{i}".encode())
             data = re.sub(rb"timed out after 0\.9[0-9]+ seconds", b"timed out after 1 seconds", data)
