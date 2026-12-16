@@ -51,6 +51,7 @@ func (data Data) BeginContinuation(runDir string, options CycleOptions) error {
 	}
 	data["continuation"], data["cycle_base_sha"], data["previous_card_text"] = true, data["commit_sha"], previousCard
 	delete(data, "commit_sha")
+	delete(data, "last_staged_tree")
 	data.resetCycle(options, cycleProfile(options.Profile))
 	return nil
 }

@@ -12,7 +12,15 @@ def gh(config, repo, *args):
     return result.stdout.strip()
 
 
+def has_saved_pr(state):
+    pr = state.get("pr")
+    return (isinstance(pr, dict) and type(pr.get("number")) is int and pr["number"] > 0
+            and isinstance(pr.get("url"), str) and bool(pr["url"].strip()))
+
+
 def find_pr(config, state):
+    if state.get("continuation"):
+        require(has_saved_pr(state), "В состоянии отсутствуют номер или URL сохранённого PR.")
     prs = json.loads(gh(config, config["repo"], "pr", "list", "--head", state["branch"], "--state", "all",
                         "--json", "number,url,baseRefName,headRefName,state,isDraft,isCrossRepository", "--limit", "100"))
     require(isinstance(prs, list), "Некорректный ответ gh pr list.")

@@ -4,7 +4,7 @@ import os
 import unittest
 
 from test_differential import INPUT_ARGS, PYTHON_CLI, differences, observe, setup_inputs
-from test_publish_differential import GOOD, PublicationComparison, publish_fixture
+from test_publish_differential import GOOD, PUBLISH, PublicationComparison, publish_fixture
 from test_run_differential import DRIVER, RUN
 
 
@@ -29,6 +29,24 @@ CONTINUATION_EDITS = '''    if edit in ("revise", "manual", "v3", "forbidden-rev
                         "update-ref", "refs/heads/" + saved["branch"], saved["base_sha"]], check=True)
     elif edit == "remove-pr":
         (root / "github-prs.json").write_text("[]")
+    elif edit == "replace-pr-without-identity":
+        del saved["pr"]
+        path.write_text(json.dumps(saved))
+        prs_path = root / "github-prs.json"
+        prs = json.loads(prs_path.read_text())
+        prs[0].update(number=99, url="https://github.test/team/app/pull/99")
+        prs_path.write_text(json.dumps(prs))
+    elif edit in ("stage-forbidden", "stage-conflict"):
+        target = "name.txt" if edit == "stage-forbidden" else "app/name.txt"
+        file = Path(saved["worktree"], target)
+        original = file.read_bytes()
+        file.write_bytes(b"user staged version\\n")
+        git = [os.environ["REAL_GIT"], "-C", saved["worktree"]]
+        subprocess.run([*git, "add", "--", target], check=True)
+        file.write_bytes(original)
+        (root / "runs" / "user-index").write_bytes(subprocess.check_output([*git, "diff", "--cached"]))
+    elif edit == "edit-after-checks":
+        Path(saved["worktree"], "app", "extra.txt").write_text("Edited after checks\\n")
     elif edit == "forbidden-revert":
         config_path = root / "settings/config.json"
         config = json.loads(config_path.read_text())
@@ -51,7 +69,15 @@ def continuation_fixture(root, key, **options):
     sys.exit(0)
 if mode == "accept-hook"'''))
     git = root / "bin/git"
-    git.write_text(git.read_text().replace('if args[:1] == ["push"] and os.environ.get("FAIL_PUSH"):', '''if args[:1] == ["push"] and os.environ.get("LOSE_PUSH"):
+    git.write_text(git.read_text().replace('if args[:1] == ["push"] and os.environ.get("FAIL_PUSH"):', '''if args[:1] == ["push"] and os.environ.get("CHANGE_REMOTE_AT_PUSH"):
+    git = [os.environ["REAL_GIT"], "--git-dir", str(root / "remote.git")]
+    ref = "refs/heads/feature/DEMO-1"
+    if os.environ["CHANGE_REMOTE_AT_PUSH"] == "delete":
+        subprocess.run([*git, "update-ref", "-d", ref], check=True)
+    else:
+        base = subprocess.check_output([*git, "rev-parse", "refs/heads/develop"], text=True).strip()
+        subprocess.run([*git, "update-ref", ref, base], check=True)
+if args[:1] == ["push"] and os.environ.get("LOSE_PUSH"):
     subprocess.run([os.environ["REAL_GIT"], *args], check=True, capture_output=True)
     sys.exit(17)
 if args[:1] == ["push"] and os.environ.get("FAIL_PUSH"):'''))
@@ -147,6 +173,55 @@ class ContinuePRDifferentialTest(PublicationComparison):
         self.assertNotIn("commit_sha", result[RUN + "state.json"])
         self.assertIn("Сохранённый PR не найден".encode(), result["stderr"])
         self.assertEqual(sum(row[2:4] == ["pr", "create"] for row in self.commands(result, "gh")), 1)
+
+    def test_publish_requires_the_saved_pr_identity(self):
+        result = self.compare_publication(args=PUBLISH, earlier=[
+            (GOOD, ["run"], 0, "revise"),
+            (REVISION, ["run", "--continue-pr", "--local-only"], 0, "replace-pr-without-identity"),
+        ], outcome=1, phase="reviewed")
+        self.assertIn("номер или URL сохранённого PR".encode(), result["stderr"])
+        self.assertNotIn("commit_sha", result[RUN + "state.json"])
+        self.assertEqual(result["github-prs.json"][0]["number"], 99)
+        self.assertEqual(sum(row[2] == "push" for row in self.commands(result, "git")), 1)
+        self.assertEqual(self.check_names(result).count("second"), 2)
+
+    def test_remote_change_between_validation_and_push_is_rejected(self):
+        for binary in (PYTHON_CLI, self.go):
+            for change in ("rewind", "delete"):
+                with self.subTest(binary=binary[0], change=change):
+                    result, stderr = self.launch(binary, INPUT_ARGS, [(binary, GOOD, ["run"], 0, "revise")],
+                                                 REVISION | {"CHANGE_REMOTE_AT_PUSH": change}, CONTINUE,
+                                                 complexity="medium", timeout=10)
+                    self.assertEqual(result["exit code"], 1, stderr)
+                    saved = result[RUN + "state.json"]
+                    self.assertEqual(saved["phase"], "committed")
+                    self.assertNotEqual(saved["commit_sha"], saved["last_published_sha"])
+                    branch = b" commit\trefs/heads/feature/DEMO-1"
+                    if change == "rewind":
+                        self.assertIn(saved["base_sha"].encode() + branch, result["remote refs"])
+                    else:
+                        self.assertNotIn(branch, result["remote refs"])
+                    self.assert_only_original_pr(result)
+
+    def test_new_cycle_preserves_staged_edits_on_failure(self):
+        for edit, message in (
+            ("stage-forbidden", "Путь вне allow_paths: name.txt"),
+            ("stage-conflict", "Staged и unstaged изменения различаются: app/name.txt"),
+        ):
+            with self.subTest(edit=edit):
+                result = self.compare_publication(args=INPUT_ARGS, flags=CONTINUE,
+                                                  earlier=[(GOOD, ["run"], 0, edit)], outcome=1)
+                self.assertIn(message.encode(), result["stderr"])
+                self.assertEqual(result["runs/index"], result["runs/user-index"])
+                self.assertNotIn("cycle_history", result[RUN + "state.json"])
+
+    def test_resume_can_update_files_staged_by_dev_task(self):
+        result = self.compare_publication(args=INPUT_ARGS, earlier=[
+            (GOOD, ["run"], 0, "revise"),
+            (REVISION, ["run", "--continue-pr", "--local-only"], 0, "edit-after-checks"),
+        ])
+        self.assert_continued(result)
+        self.assertIn(b"+Edited after checks", result[RUN + "attempt-3/commit-message-2/checked.diff"])
 
     def test_closed_pr_after_commit_stops_the_push(self):
         result = self.compare_publication(args=INPUT_ARGS, flags=CONTINUE, env=REVISION | {"CLOSE_BEFORE_PUSH": "1"}, earlier=[

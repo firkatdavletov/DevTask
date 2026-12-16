@@ -31,3 +31,25 @@ func TestContinuationRejectsPublishedCommitMismatchBeforeCheckingRemote(t *testi
 		t.Fatalf("checkContinuation = %v, want published commit mismatch", err)
 	}
 }
+
+func TestContinuationRequiresCompleteSavedPRIdentityBeforeLookup(t *testing.T) {
+	for name, pr := range map[string]any{
+		"missing":     nil,
+		"empty":       map[string]any{},
+		"missing URL": map[string]any{"number": json.Number("42")},
+		"zero number": map[string]any{"number": json.Number("0"), "url": "https://github.test/pull/42"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := taskRun{
+				repo: repository.Client{Runner: prListRunner{capture: func(command processes.Command, _ bool) (processes.Result, error) {
+					t.Fatalf("unexpected command: %v", command.Args)
+					return processes.Result{}, nil
+				}}},
+				saved: state.Data{"continuation": true, "pr": pr},
+			}
+			if err := r.checkContinuation(t.Context(), false); err == nil || err.Error() != "В состоянии отсутствуют номер или URL сохранённого PR." {
+				t.Fatalf("checkContinuation = %v, want missing PR identity error", err)
+			}
+		})
+	}
+}

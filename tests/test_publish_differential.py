@@ -164,23 +164,25 @@ class PublicationComparison(CheckComparison):
             return (json.dumps([saved["worktree"], "git", *args]) + "\n").encode()
 
         lock = git("rev-parse", "--git-common-dir")
+        push_checks = b"".join((
+            git("rev-parse", "--show-toplevel"),
+            git("branch", "--show-current"),
+            git("rev-parse", "HEAD"),
+            git("remote", "get-url", "--push", "--all", remote),
+        ))
+        remote_tip = (json.dumps([saved["repo"], "git", "ls-remote", "--heads", remote, ref]) + "\n").encode()
         upstream = (git("config", "--local", "branch." + branch + ".remote", remote)
                     + git("config", "--local", "--replace-all", "branch." + branch + ".merge", ref))
         calls = result["calls"]
         for commit in sorted(commits):
-            push = lock + b"".join((
-                git("rev-parse", "--show-toplevel"),
-                git("branch", "--show-current"),
-                git("rev-parse", "HEAD"),
-                git("remote", "get-url", "--push", "--all", remote),
-                git("push", remote, commit + "^{commit}:" + ref),
-            ))
+            push = lock + push_checks + git("push", remote, commit + "^{commit}:" + ref)
             calls = calls.replace(push + upstream, push)
             calls = calls.replace(push, lock + git("push", "-u", remote, "HEAD:" + ref))
             # A continuation can read a previous commit's tree to detect a
             # no-change cycle. A successful check of HEAD's tree reads status next.
             suffix = git("status", "--porcelain") if commit in bases else b""
             calls = calls.replace(git("rev-parse", commit + "^{tree}") + suffix, git("rev-parse", "HEAD^{tree}") + suffix)
+        calls = calls.replace(lock + push_checks + remote_tip, lock + remote_tip)
         return calls
 
     def commands(self, result, executable):

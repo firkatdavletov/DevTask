@@ -36,7 +36,7 @@ func (r taskRun) repairCandidateUnchanged(ctx context.Context) (bool, error) {
 	if err := r.assertTaskScope(ctx, worktree); err != nil {
 		return false, err
 	}
-	if _, err := r.repo.Git(ctx, worktree, "add", "--all"); err != nil {
+	if _, err := r.stageWorktree(ctx, worktree, false); err != nil {
 		return false, err
 	}
 	history, _ := r.saved["check_fix_history"].([]any)
@@ -141,7 +141,7 @@ func (r taskRun) fixChecks(ctx context.Context, attempt string) (err error) {
 		Details: map[string]any{"iteration": iteration, "limit": limit}})
 
 	// Include untracked edits left by an interrupted repair in the next diff.
-	if _, err := r.repo.Git(ctx, worktree, "add", "--all"); err != nil {
+	if _, err := r.stageWorktree(ctx, worktree, false); err != nil {
 		return err
 	}
 	candidate := r

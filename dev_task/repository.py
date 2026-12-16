@@ -172,9 +172,12 @@ def readonly_snapshot(worktree):
             "index": file_digest(index) if index.exists() else None, "files": files}
 
 
-def changed_paths(worktree, base_sha):
+def changed_paths(worktree, base_sha=None):
     # --no-renames checks both deleted and added sides, preventing rename scope escapes.
-    tracked = capture(["git", "diff", "--no-renames", "--name-only", "-z", base_sha], worktree).stdout
+    args = ["git", "diff", "--no-renames", "--name-only", "-z"]
+    if base_sha is not None:
+        args.append(base_sha)
+    tracked = capture(args, worktree).stdout
     untracked = capture(["git", "ls-files", "--others", "--exclude-standard", "-z"], worktree).stdout
     return sorted(set(v for v in (tracked + untracked).split("\0") if v))
 
@@ -190,6 +193,28 @@ def assert_scope(config, paths):
         require(not any(fnmatch.fnmatchcase(path, pat) for pat in config["deny_paths"]), f"Путь запрещён deny_paths: {path}")
 
 
+def assert_continuation_index(config, worktree, previous_tree=None):
+    diff = ["git", "diff", "--no-renames", "--name-only", "-z", "--cached"]
+    staged = set(capture([*diff, "HEAD"], worktree).stdout.split("\0")) - {""}
+    assert_scope(config, sorted(staged))
+    if previous_tree and staged:
+        # Files previously staged by DevTask can receive more edits on resume.
+        staged.intersection_update(capture([*diff, previous_tree], worktree).stdout.split("\0"))
+    if staged:
+        conflicts = staged.intersection(changed_paths(worktree))
+        if conflicts:
+            require(False, f"Staged и unstaged изменения различаются: {min(conflicts)}. Согласуйте файлы и index перед продолжением.")
+
+
+def stage_worktree(worktree, state, *, checks=False):
+    git(worktree, "add", "--all")
+    if checks or state.get("continuation"):
+        tree = git(worktree, "write-tree")
+        if state.get("continuation"):
+            state["last_staged_tree"] = tree
+        return tree
+
+
 def assert_unchanged_checks(state, worktree, expected_tree, *, message=None):
     assert_worktree(state)
     require(git(worktree, "write-tree") == expected_tree and
@@ -201,8 +226,9 @@ def assert_unchanged_checks(state, worktree, expected_tree, *, message=None):
 def assert_published_remote(config, state):
     output = git(config["repo"], "ls-remote", "--heads", config["remote"], "refs/heads/" + state["branch"])
     remote_sha = output.split()[0] if output else None
-    allowed = {state["last_published_sha"]}
+    allowed = {state.get("last_published_sha")}
     if state.get("commit_sha"):
         allowed.add(state["commit_sha"])
     require(remote_sha is not None and remote_sha in allowed,
             "Удалённая ветка изменилась или отсутствует. Проверьте историю вручную.")
+    return remote_sha

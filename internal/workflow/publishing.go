@@ -70,6 +70,7 @@ func (r taskRun) publishCheckedTree(ctx context.Context) error {
 			}
 			if tree == baseTree {
 				r.saved["phase"], r.saved["commit_sha"], r.saved["cycle_outcome"] = "published", base, "no_changes"
+				delete(r.saved, "last_staged_tree")
 				if err := r.saved.Save(r.statePath); err != nil {
 					return err
 				}
@@ -125,9 +126,6 @@ func (r taskRun) publishCheckedTree(ctx context.Context) error {
 		if err := r.requireSavedPR(ctx); err != nil {
 			return err
 		}
-		if err := r.repo.AssertPublishedRemote(ctx, r.config, r.saved); err != nil {
-			return err
-		}
 	}
 	base, _ := r.saved["base"].(string)
 	branch, _ := r.saved["branch"].(string)
@@ -144,8 +142,24 @@ func (r taskRun) publishCheckedTree(ctx context.Context) error {
 			return false, err
 		}
 		ref := "refs/heads/" + branch
+		args := []string{"push"}
+		if continuation {
+			expected, err := r.repo.PublishedRemoteTip(ctx, r.config, r.saved)
+			if err != nil {
+				return false, err
+			}
+			// A lease checks the remote ref but can allow a non-fast-forward.
+			result, err := r.repo.CaptureGit(ctx, worktree, true, "merge-base", "--is-ancestor", "--", expected, commit)
+			if err != nil {
+				return false, err
+			}
+			if result.ExitCode != 0 {
+				return false, errors.New("Коммит не продолжает удалённую ветку. Проверьте историю вручную.")
+			}
+			args = append(args, "--force-with-lease="+ref+":"+expected)
+		}
 		// Use revision syntax so Git resolves the SHA even if a ref has the same name.
-		if _, err := r.repo.Git(ctx, worktree, "push", r.config.Remote, commit+"^{commit}:"+ref); err != nil {
+		if _, err := r.repo.Git(ctx, worktree, append(args, r.config.Remote, commit+"^{commit}:"+ref)...); err != nil {
 			return false, err
 		}
 		// Git only sets the upstream during push -u when the source is a branch.
@@ -176,6 +190,7 @@ func (r taskRun) publishCheckedTree(ctx context.Context) error {
 	}
 	r.saved["phase"], r.saved["pr"] = "published", pr
 	r.saved["last_published_sha"], r.saved["cycle_outcome"] = commit, "published"
+	delete(r.saved, "last_staged_tree")
 	if err := r.saved.Save(r.statePath); err != nil {
 		return err
 	}

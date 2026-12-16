@@ -16,6 +16,7 @@ from .repository import (
     assert_unchanged_checks,
     assert_worktree,
     git,
+    stage_worktree,
     task_changed_paths,
 )
 from .storage import write_json
@@ -57,8 +58,7 @@ def verify(config, state, attempt):
     require(paths or state.get("continuation"), "Нет изменений относительно исходной целевой ветки; PR не создан.")
     assert_scope(config, paths)
     # Stage exactly the candidate revision. Checks must leave this snapshot unchanged.
-    git(worktree, "add", "--all")
-    expected_tree = git(worktree, "write-tree")
+    expected_tree = stage_worktree(worktree, state, checks=True)
     diff_check = capture(["git", "diff", "--cached", "--check"], worktree, ok=False)
     if diff_check.returncode != 0:
         log = attempt / "diff-check.log"
@@ -101,7 +101,7 @@ def fix_failed_checks(config, state, task_text, card_path, attempt, state_path):
     emit(f"Автоисправление checks: {count + 1}/{limit}", kind="retry", stage="check_fix", iteration=count + 1, limit=limit)
     try:
         # Include any new files from an interrupted fix in the next session's diff.
-        git(worktree, "add", "--all")
+        stage_worktree(worktree, state)
         implement(config, candidate_state, task_text, card_path, directory, check_failure=record["failure"])
         assert_scope(config, task_changed_paths(worktree, state))
         record["result"] = candidate_state["result"]
@@ -138,7 +138,7 @@ def verify_with_fixes(config, state, task_text, card_path, attempt, state_path, 
         require(allow_fixes, "Исправление checks не завершено. Продолжите через run до публикации.")
         worktree = assert_worktree(state)
         assert_scope(config, task_changed_paths(worktree, state))
-        git(worktree, "add", "--all")
+        stage_worktree(worktree, state)
         history = state.get("check_fix_history", [])
         previous_diff = Path(history[-1]["directory"]) / "current.diff" if history else None
         current_diff = capture(["git", "diff", "--binary", "--no-renames", state["base_sha"]], worktree).stdout

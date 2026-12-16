@@ -12,18 +12,18 @@ from .config import legacy_text_profile, resolve_profile
 from .models import ISSUE_PATTERN, OperationResult, WorkflowRequest
 from .events import step, emit
 from .errors import require
-from .github import find_pr
+from .github import find_pr, has_saved_pr
 from .plan_context import require_planning
 from .planning import planning_once
 from .processes import executable_path
 from .publishing import publish
 from .reports import update_reports
 from .repository import (
+    assert_continuation_index,
     assert_published_remote,
     assert_scope,
     assert_worktree,
     changed_paths,
-    git,
     prepare,
     repository_slot,
     task_changed_paths,
@@ -34,20 +34,26 @@ from .state import archive_cycle, configure_cycle, migrate_state
 from .storage import read_json, write_json
 
 
+def check_continuation(config, state):
+    require(find_pr(config, state) is not None, "Сохранённый PR не найден.")
+    assert_published_remote(config, state)
+    worktree = assert_worktree(state)
+    assert_continuation_index(config, worktree, state.get("last_staged_tree") or state.get("checked_tree"))
+
+
 def start_continuation(config, state, card, args, run_dir):
     if state["phase"] != "published":
         require(state.get("continuation"), "--continue-pr требует опубликованный Draft PR.")
-        require(find_pr(config, state) is not None, "Сохранённый PR не найден.")
-        assert_published_remote(config, state)
+        check_continuation(config, state)
         return
-    require(state.get("commit_sha") and state.get("pr"), "Нет сохранённого опубликованного коммита и PR.")
+    require(state.get("commit_sha") and has_saved_pr(state), "Нет сохранённого опубликованного коммита и PR.")
     require(find_pr(config, state) is not None, "Сохранённый PR не найден.")
     # Validate remote before resetting any cycle state.
     expected = state.get("last_published_sha") or state["commit_sha"]
     require(state["commit_sha"] == expected, "Сохранённый коммит не совпадает с последним опубликованным.")
-    output = git(config["repo"], "ls-remote", "--heads", config["remote"], "refs/heads/" + state["branch"])
-    require(output and output.split()[0] == expected, "Удалённая ветка изменилась или отсутствует. Проверьте историю вручную.")
+    assert_published_remote(config, state)
     worktree = assert_worktree(state)
+    assert_continuation_index(config, worktree)
     assert_scope(config, sorted(set(task_changed_paths(worktree, state)) |
                                 set(changed_paths(worktree, state["commit_sha"]))))
     profile = resolve_profile(config, card)
@@ -58,6 +64,7 @@ def start_continuation(config, state, card, args, run_dir):
     reset_args = replace(args, rerun=True, continue_pr=False)
     archive_cycle(state, run_dir)
     state.pop("commit_sha")
+    state.pop("last_staged_tree", None)
     state.pop("cycle_id", None)
     configure_cycle(config, state, profile, reset_args, run_dir)
     state.update(continuation=True, cycle_base_sha=previous_commit, previous_card_text=previous_card)
@@ -105,8 +112,7 @@ def run_workflow(args: WorkflowRequest, config) -> OperationResult:
             if args.continue_pr:
                 new_continuation = start_continuation(config, state, card, args, run_dir)
             elif state.get("continuation") and state["phase"] != "published":
-                require(find_pr(config, state) is not None, "Сохранённый PR не найден.")
-                assert_published_remote(config, state)
+                check_continuation(config, state)
             migrate_state(state)
             if state.get("card_sha") and state["card_sha"] != digest:
                 require(new_continuation or (args.rerun and not state.get("commit_sha")),

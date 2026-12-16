@@ -19,8 +19,7 @@ func (r taskRun) requireSavedPR(ctx context.Context) error {
 func (r taskRun) checkContinuation(ctx context.Context, newCycle bool) error {
 	commit, _ := r.saved["commit_sha"].(string)
 	if newCycle {
-		pr, _ := r.saved["pr"].(map[string]any)
-		if commit == "" || len(pr) == 0 {
+		if commit == "" || !r.hasSavedPR() {
 			return errors.New("Нет сохранённого опубликованного коммита и PR.")
 		}
 	} else if r.saved["continuation"] != true {
@@ -32,11 +31,21 @@ func (r taskRun) checkContinuation(ctx context.Context, newCycle bool) error {
 	if last, _ := r.saved["last_published_sha"].(string); newCycle && last != "" && last != commit {
 		return errors.New("Сохранённый коммит не совпадает с последним опубликованным.")
 	}
-	if err := r.repo.AssertPublishedRemote(ctx, r.config, r.saved); err != nil || !newCycle {
+	if err := r.repo.AssertPublishedRemote(ctx, r.config, r.saved); err != nil {
 		return err
 	}
 	worktree, err := r.repo.AssertWorktree(ctx, r.saved)
 	if err != nil {
+		return err
+	}
+	var previousTree string
+	if !newCycle {
+		previousTree, _ = r.saved["last_staged_tree"].(string)
+		if previousTree == "" {
+			previousTree, _ = r.saved["checked_tree"].(string)
+		}
+	}
+	if err := r.repo.AssertContinuationIndex(ctx, worktree, r.config, previousTree); err != nil || !newCycle {
 		return err
 	}
 	paths, err := r.repo.TaskChangedPaths(ctx, worktree, r.saved)

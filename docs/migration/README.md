@@ -330,7 +330,9 @@ Port `--continue-pr`, including the existing Draft PR, worktree edits, cycle his
 
 An unfinished cycle can resume with `run` or `run --continue-pr`. `run --local-only --continue-pr` pauses before committing, and `publish` reruns checks before updating the existing PR branch. Publication rechecks the PR and remote before pushing. If a previous push reached the remote, the next attempt reuses the saved commit. When the checked tree matches the current cycle's starting tree, the cycle records `no_changes` and returns the existing PR URL without a commit or push.
 
-The 11 continuation comparisons use an isolated bare Git remote and fake GitHub and Codex commands. They compare exit codes, progress, checkpoints, reports, diffs, Git refs, and command order. They also resume interrupted review in both directions between Python and Go.
+Both CLIs validate staged paths separately and stop if a manually staged version would be overwritten by the working copy. Active cycles record the last tree staged by DevTask so users can edit those files and resume. Resuming requires the saved PR number and URL. Pushes require a fast-forward and use an explicit lease on the validated remote tip to reject concurrent branch rewinds or deletion.
+
+The continuation comparisons use an isolated bare Git remote and fake GitHub and Codex commands. They compare exit codes, progress, checkpoints, reports, diffs, Git refs, and command order. They cover staged edits, remote branch changes during push, missing PR identity, and interrupted review resumed in both directions between Python and Go.
 
 ```sh
 go build -o build/dev-task-go ./cmd/dev-task
