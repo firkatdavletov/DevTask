@@ -67,6 +67,25 @@ func remoteIdentity(raw string) (string, error) {
 	return strings.ToLower(host + "/" + path), nil
 }
 
+var errRemoteMismatch = errors.New("github_repo не совпадает с одним из fetch/push URL Git remote.")
+
+func assertRemoteURLs(urls, githubRepo string) error {
+	if urls == "" {
+		return errRemoteMismatch
+	}
+	want := strings.ToLower(githubRepo)
+	for _, raw := range strings.Split(urls, "\n") {
+		id, err := remoteIdentity(raw)
+		if err != nil {
+			return err
+		}
+		if id != want {
+			return errRemoteMismatch
+		}
+	}
+	return nil
+}
+
 func (c Client) AssertRemote(ctx context.Context, cfg inputs.Config) error {
 	_, err := progress.Step(ctx, "Проверка Git remote", func(ctx context.Context) (bool, error) {
 		fetch, err := c.Git(ctx, cfg.Repo, "remote", "get-url", "--all", cfg.Remote)
@@ -77,22 +96,22 @@ func (c Client) AssertRemote(ctx context.Context, cfg inputs.Config) error {
 		if err != nil {
 			return false, err
 		}
-		mismatch := errors.New("github_repo не совпадает с одним из fetch/push URL Git remote.")
 		if fetch == "" || push == "" {
-			return false, mismatch
+			return false, errRemoteMismatch
 		}
-		for _, raw := range strings.Split(fetch+"\n"+push, "\n") {
-			id, err := remoteIdentity(raw)
-			if err != nil {
-				return false, err
-			}
-			if id != strings.ToLower(cfg.GitHubRepo) {
-				return false, mismatch
-			}
-		}
-		return true, nil
+		err = assertRemoteURLs(fetch+"\n"+push, cfg.GitHubRepo)
+		return err == nil, err
 	})
 	return err
+}
+
+// AssertPushRemote checks every effective push URL in the checkout doing the push.
+func (c Client) AssertPushRemote(ctx context.Context, dir string, cfg inputs.Config) error {
+	urls, err := c.Git(ctx, dir, "remote", "get-url", "--push", "--all", cfg.Remote)
+	if err != nil {
+		return err
+	}
+	return assertRemoteURLs(urls, cfg.GitHubRepo)
 }
 
 func (c Client) remoteBranch(ctx context.Context, cfg inputs.Config, branch string) (string, error) {

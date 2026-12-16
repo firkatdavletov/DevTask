@@ -207,16 +207,6 @@ class TaskReviewDifferentialTest(CheckComparison):
                 self.assertIn(message, saved["last_error"])
                 self.assertNotIn("reviewed_tree", saved)
 
-    def test_run_without_local_only_saves_review_at_the_publication_boundary(self):
-        result, stderr = self.launch(self.go, INPUT_ARGS, [], GOOD, complexity="medium", timeout=10)
-        self.assertEqual(result["exit code"], 1, stderr)
-        self.assertIn("Python dev-task publish", stderr)
-        saved = result[RUN + "state.json"]
-        self.assertEqual(saved["phase"], "reviewed")
-        self.assertEqual(saved["reviewed_tree"], saved["checked_tree"])
-        self.assertNotIn("commit_sha", saved)
-        self.assertNotIn("github-prs.json", result)
-
     def test_interrupted_review_repair_handoffs_preserve_attempts_and_edits(self):
         args = (*INPUT_ARGS, "--local-only")
         for earlier, command in ((PYTHON_CLI, self.go), (self.go, PYTHON_CLI)):

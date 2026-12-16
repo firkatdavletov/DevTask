@@ -4,13 +4,10 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"path/filepath"
 
 	"github.com/firkatdavletov/DevTask/internal/inputs"
 	"github.com/firkatdavletov/DevTask/internal/processes"
 	"github.com/firkatdavletov/DevTask/internal/progress"
-	"github.com/firkatdavletov/DevTask/internal/repository"
-	"github.com/firkatdavletov/DevTask/internal/state"
 	"github.com/firkatdavletov/DevTask/internal/storage"
 )
 
@@ -81,50 +78,4 @@ func prepareInvocation(ctx context.Context, runner processes.Runner, args argume
 		return invocation{}, err
 	}
 	return call, nil
-}
-
-func previewPublish(ctx context.Context, runner processes.Runner, call invocation) error {
-	client := repository.Client{Runner: runner, Env: call.Environment.Environ()}
-	release, err := client.LockRun(ctx, call.Config.Repo, call.Card.Issue)
-	if err != nil {
-		return err
-	}
-	defer release()
-	if err := validatePublishCycle(call); err != nil {
-		return err
-	}
-	return errPreviewUnavailable
-}
-
-// Publication is still a preview. Validate existing cycles without writing them.
-func validatePublishCycle(call invocation) error {
-	config := call.Config
-	statePath := filepath.Join(call.RunDir, "state.json")
-	if !storage.IsFile(statePath) {
-		return nil
-	}
-	saved, err := state.Load(statePath)
-	if err != nil {
-		return err
-	}
-	if err := saved.Migrate(); err != nil {
-		return err
-	}
-	if saved["phase"] == "published" {
-		return nil
-	}
-	profile, err := config.ResolveProfile(call.Card)
-	if err != nil {
-		return err
-	}
-	legacyText, err := config.LegacyTextProfile()
-	if err != nil {
-		return err
-	}
-	if err := saved.ConfigureCycle(call.RunDir, state.CycleOptions{
-		Profile: profile, LegacyText: &legacyText, Setup: config.Setup,
-	}); err != nil {
-		return err
-	}
-	return saved.Migrate()
 }

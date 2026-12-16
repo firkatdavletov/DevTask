@@ -74,6 +74,32 @@ func TestRemoteChecksEveryURLBeforeFetch(t *testing.T) {
 	}
 }
 
+func TestPushRemoteChecksAllURLsInWorktree(t *testing.T) {
+	cfg := inputs.Config{Repo: "/repo", Remote: "upstream", GitHubRepo: "github.test/team/app"}
+	const worktree = "/worktree"
+	const expectedURL = "git@github.test:team/app.git"
+	const otherURL = "https://private@github.test/team/other.git"
+	for _, test := range []struct {
+		urls string
+		want error
+	}{
+		{expectedURL + "\nhttps://github.test/team/app", nil},
+		{expectedURL + "\n" + otherURL, errRemoteMismatch},
+		{"", errRemoteMismatch},
+	} {
+		client := Client{Runner: captureRunner{capture: func(cmd processes.Command, allowFailure bool) (processes.Result, error) {
+			want := []string{"git", "remote", "get-url", "--push", "--all", cfg.Remote}
+			if cmd.Dir != worktree || allowFailure || !slices.Equal(cmd.Args, want) {
+				t.Fatalf("unexpected command: %+v", cmd)
+			}
+			return processes.Result{Stdout: test.urls}, nil
+		}}}
+		if err := client.AssertPushRemote(t.Context(), worktree, cfg); !errors.Is(err, test.want) {
+			t.Errorf("AssertPushRemote = %v, want %v", err, test.want)
+		}
+	}
+}
+
 func TestInvalidBaseStopsBeforeRemote(t *testing.T) {
 	cfg := inputs.Config{Repo: t.TempDir(), Remote: "upstream"}
 	client := Client{Runner: captureRunner{capture: func(cmd processes.Command, allow bool) (processes.Result, error) {

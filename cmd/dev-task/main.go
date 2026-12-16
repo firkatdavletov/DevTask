@@ -15,8 +15,6 @@ import (
 	"github.com/firkatdavletov/DevTask/internal/workflow"
 )
 
-var errPreviewUnavailable = errors.New("Go preview does not implement commands yet")
-
 func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	code := run(ctx, os.Args[1:], os.Stdout, os.Stderr)
@@ -73,12 +71,12 @@ func run(ctx context.Context, argv []string, stdout, stderr io.Writer) int {
 				SkipPlanning: args.skipPlanning, SkipReview: args.skipReview, LocalOnly: args.localOnly,
 			})
 		case "publish":
-			err = previewPublish(ctx, runner, call)
+			err = workflow.Publish(ctx, runner, call.Config, call.Environment, call.Card, call.RunDir)
 		}
 	}
 	renderer.Close()
 	interrupted := errors.Is(ctx.Err(), context.Canceled)
-	if (args.command == "review" || args.command == "run") && err != nil {
+	if (args.command == "review" || args.command == "run" || args.command == "publish") && err != nil {
 		// The final snapshot can reveal a worktree mutation even after SIGINT.
 		interrupted = errors.Is(err, context.Canceled)
 	}

@@ -32,6 +32,19 @@ func ReadJSON[T any](path string) (T, error) {
 	return DecodeJSON[T](text)
 }
 
+// JSONStringList formats command arguments and paths as in the Python prompts.
+func JSONStringList(values []string) string {
+	items := make([]string, len(values))
+	for i, value := range values {
+		var text strings.Builder
+		encoder := json.NewEncoder(&text)
+		encoder.SetEscapeHTML(false)
+		_ = encoder.Encode(value)
+		items[i] = strings.TrimSuffix(text.String(), "\n")
+	}
+	return "[" + strings.Join(items, ", ") + "]"
+}
+
 // WriteJSON publishes a complete document in one rename. A private filename
 // in the same directory prevents concurrent writers from sharing a temp file.
 func WriteJSON(path string, value any) error {

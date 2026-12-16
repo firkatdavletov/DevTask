@@ -212,7 +212,7 @@ func (s session) execute(ctx context.Context, runner processes.Runner, record ob
 		}
 		value, err := storage.DecodeJSON[any](text)
 		if err != nil {
-			return nil, &decodeError{storage.JSONError(text, err)}
+			return nil, storage.JSONError(text, err)
 		}
 		result, _ := value.(object)
 		if err := s.validate(result); err != nil {
@@ -221,8 +221,6 @@ func (s session) execute(ctx context.Context, runner processes.Runner, record ob
 		return result, nil
 	})
 }
-
-type decodeError struct{ error }
 
 type sessionError struct {
 	cause   error
@@ -237,7 +235,7 @@ func (e *sessionError) Unwrap() error { return e.cause }
 func FailureDetails(err error) (status, description string) {
 	kind := "TaskError"
 	status = "failed"
-	var syntax *decodeError
+	var syntax *storage.JSONDecodeError
 	var path *os.PathError
 	switch {
 	case errors.Is(err, context.Canceled):

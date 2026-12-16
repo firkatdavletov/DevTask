@@ -8,9 +8,18 @@ import (
 	"unicode/utf8"
 )
 
+// JSONDecodeError identifies a malformed JSON document in workflow diagnostics.
+type JSONDecodeError struct{ error }
+
+func (err *JSONDecodeError) Unwrap() error { return err.error }
+
 // JSONError translates common decoder failures into the reference CLI's diagnostic
-// format. Keep the original error for decoder errors without an equivalent.
+// format. Keep the original message for decoder errors without an equivalent.
 func JSONError(text string, err error) error {
+	return &JSONDecodeError{formatJSONError(text, err)}
+}
+
+func formatJSONError(text string, err error) error {
 	if strings.HasPrefix(text, "\ufeff") {
 		return fmt.Errorf("Unexpected UTF-8 BOM (decode using utf-8-sig): line 1 column 1 (char 0)")
 	}

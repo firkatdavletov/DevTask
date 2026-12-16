@@ -1,4 +1,4 @@
-// Package workflow orchestrates task setup, planning, implementation, checks, and review.
+// Package workflow orchestrates task setup, planning, implementation, checks, review, and publication.
 package workflow
 
 import (
@@ -22,8 +22,6 @@ type Options struct {
 	Rerun, ContinuePR, SkipPlanning, SkipReview, LocalOnly bool
 }
 
-var errPublicationPending = errors.New("Локальный цикл завершён. Публикация пока недоступна в Go; продолжите через Python dev-task publish.")
-
 type taskRun struct {
 	config         inputs.Config
 	card           inputs.Card
@@ -31,12 +29,21 @@ type taskRun struct {
 	agent          codex.Client
 	dir, statePath string
 	saved          state.Data
+	publishOnly    bool
 }
 
 func Run(ctx context.Context, runner codex.Runner, cfg inputs.Config, env inputs.Environment, card inputs.Card, runDir string, options Options) error {
+	return runTask(ctx, runner, cfg, env, card, runDir, options, false)
+}
+
+func Publish(ctx context.Context, runner codex.Runner, cfg inputs.Config, env inputs.Environment, card inputs.Card, runDir string) error {
+	return runTask(ctx, runner, cfg, env, card, runDir, Options{}, true)
+}
+
+func runTask(ctx context.Context, runner codex.Runner, cfg inputs.Config, env inputs.Environment, card inputs.Card, runDir string, options Options, publishOnly bool) error {
 	environ := env.Environ()
 	r := taskRun{
-		config: cfg, card: card, dir: runDir, statePath: filepath.Join(runDir, "state.json"),
+		config: cfg, card: card, dir: runDir, statePath: filepath.Join(runDir, "state.json"), publishOnly: publishOnly,
 		repo: repository.Client{Runner: runner, Env: environ}, agent: codex.Client{Runner: runner, Env: environ},
 	}
 	release, err := r.repo.LockRun(ctx, cfg.Repo, card.Issue)
@@ -52,11 +59,13 @@ func Run(ctx context.Context, runner codex.Runner, cfg inputs.Config, env inputs
 		if err != nil {
 			return err
 		}
-		if options.ContinuePR || saved["phase"] == "published" || saved["continuation"] == true {
+		if options.ContinuePR || (saved["continuation"] == true && saved["phase"] != "published") {
 			return errors.New("Работа с опубликованным Draft PR пока недоступна в Go.")
 		}
 	case options.ContinuePR:
 		return errors.New("Для --continue-pr нужно сохранённое состояние опубликованной задачи.")
+	case publishOnly:
+		return errors.New("Сначала выполните run.")
 	default:
 		profile, err = cfg.ResolveProfile(card)
 		if err != nil {
@@ -71,6 +80,7 @@ func Run(ctx context.Context, runner codex.Runner, cfg inputs.Config, env inputs
 		return err
 	}
 
+	alreadyPublished := r.saved["phase"] == "published"
 	err = r.runCycle(ctx, profile, options)
 	if err != nil {
 		_, r.saved["last_error"] = codex.FailureDetails(err)
@@ -93,17 +103,15 @@ func Run(ctx context.Context, runner codex.Runner, cfg inputs.Config, env inputs
 		return storage.FormatPathError(err)
 	case ctx.Err() != nil:
 		return ctx.Err()
-	case !options.LocalOnly:
-		return errPublicationPending
+	case !options.LocalOnly && !alreadyPublished:
+		_, err := r.repo.AssertWorktree(ctx, r.saved)
+		return storage.FormatPathError(err)
 	default:
 		return nil
 	}
 }
 
 func (r taskRun) runCycle(ctx context.Context, profile inputs.Profile, options Options) error {
-	if err := r.saved.Migrate(); err != nil {
-		return err
-	}
 	digest := storage.TextDigest(r.card.Text)
 	if previous, _ := r.saved["card_sha"].(string); previous != "" && previous != digest {
 		commit, _ := r.saved["commit_sha"].(string)
@@ -111,6 +119,19 @@ func (r taskRun) runCycle(ctx context.Context, profile inputs.Profile, options O
 			return errors.New("Карточка изменилась. До коммита используйте run --rerun; для опубликованного Draft PR — run --continue-pr. " +
 				"Если новый коммит ещё не опубликован, сначала завершите publish с прежней карточкой.")
 		}
+	}
+	if r.saved["phase"] == "published" {
+		pr, err := r.findPR(ctx)
+		if err != nil {
+			return err
+		}
+		if pr == nil {
+			return errors.New("Сохранённый PR не найден.")
+		}
+		delete(r.saved, "last_error")
+		progress.Emit(ctx, progress.Event{Message: fmt.Sprintf("Draft PR уже существует: %s", pr["url"])})
+		_, err = r.repo.AssertWorktree(ctx, r.saved)
+		return err
 	}
 	// For a new run the profile was validated before creating the worktree.
 	if profile.Complexity == "" {
@@ -147,6 +168,9 @@ func (r taskRun) runCycle(ctx context.Context, profile inputs.Profile, options O
 		return err
 	}
 	if r.saved["phase"] == "prepared" {
+		if r.publishOnly {
+			return errors.New("Нет завершённой реализации. Используйте run.")
+		}
 		if err := r.setup(ctx, attempt); err != nil {
 			return err
 		}
@@ -171,18 +195,22 @@ func (r taskRun) runCycle(ctx context.Context, profile inputs.Profile, options O
 		return err
 	}
 	if r.saved["pending_review_fix"] == true {
+		if r.publishOnly {
+			return errors.New("Незавершённое исправление review. Продолжите через run.")
+		}
 		if err := r.fixReview(ctx, attempt); err != nil {
 			return err
 		}
 	}
 	commit, _ := r.saved["commit_sha"].(string)
-	if err := r.verifyWithFixes(ctx, attempt, commit == ""); err != nil {
+	allowSessions := !r.publishOnly && commit == ""
+	if err := r.verifyWithFixes(ctx, attempt, allowSessions); err != nil {
 		return err
 	}
 	if err := r.saved.Save(r.statePath); err != nil {
 		return err
 	}
-	if err := r.reviewWithFixes(ctx, attempt, commit == ""); err != nil {
+	if err := r.reviewWithFixes(ctx, attempt, allowSessions); err != nil {
 		return err
 	}
 	if err := r.saved.Save(r.statePath); err != nil {
@@ -194,7 +222,7 @@ func (r taskRun) runCycle(ctx context.Context, profile inputs.Profile, options O
 		_, err := r.repo.AssertWorktree(ctx, r.saved)
 		return err
 	}
-	return nil
+	return r.publish(ctx)
 }
 
 func (r taskRun) implement(ctx context.Context, dir string, failure []commandResult) (map[string]any, error) {
