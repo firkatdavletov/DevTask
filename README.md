@@ -7,12 +7,11 @@ Codex. После успешных checks и review он может создат
 
 ## Установка на macOS и Linux
 
-Для работы нужны Git, Bash, авторизованный Codex CLI и GitHub CLI `gh`.
+Для работы нужны Git, авторизованный Codex CLI и GitHub CLI `gh`.
 Для копирования личных skills в worktree нужен `rsync`.
 
-Рекомендуем установить нативную версию `dev-task`. Для сборки из каталога
-исходников DevTask требуется Go 1.25 или новее. Готовый бинарник запускается
-без Go и Python.
+Для сборки из каталога исходников DevTask требуется Go 1.25 или новее.
+Готовый бинарник запускается без Go.
 
 ```bash
 CGO_ENABLED=0 go build -trimpath -o build/release/dev-task ./cmd/dev-task
@@ -28,54 +27,6 @@ dev-task --help
 `$HOME/.local/dev-task-go/bin/dev-task`. Для обновления завершите активные
 запуски и повторите сборку и установку из обновлённых исходников DevTask.
 
-## Установка и обновление версии Python
-
-Пакет `dev-task` версии `0.3.0` требует Python 3.10 или новее. Из каталога
-исходников DevTask выполните `pipx install .`. Для разработки используйте
-`python3 -m pip install -e .` в виртуальном окружении. В командах обновления
-укажите путь к каталогу исходников DevTask вместо `/path/to/DevTask`.
-
-Если программа установлена через **pipx**:
-
-```bash
-pipx install --force /path/to/DevTask
-pipx runpip dev-task show dev-task
-dev-task --help
-```
-
-Команда повторно устанавливает пакет из локальных исходников в окружение pipx.
-В выводе `show` должна быть строка `Version: 0.3.0`.
-
-Если программа установлена через **pip**, активируйте то же виртуальное
-окружение, в котором она была установлена, и выполните:
-
-```bash
-python -m pip install --upgrade /path/to/DevTask
-python -m pip show dev-task
-dev-task --help
-```
-
-Для установки в режиме разработки (`pip install -e`) обновите исходники
-и переустановите метаданные пакета в том же окружении:
-
-```bash
-python -m pip install -e /path/to/DevTask
-python -m pip show dev-task
-```
-
-При запуске через `/path/to/DevTask/dev-task` используются исходники напрямую.
-Выполняйте обновление после завершения активных запусков `dev-task`.
-
-## Возврат к версии Python
-
-Дождитесь завершения текущего запуска или прервите его с помощью `Ctrl+C`.
-Удалите строку с `$HOME/.local/dev-task-go/bin` из настроек оболочки и откройте
-новый терминал. Если пакет Python ещё не установлен, выполните
-`pipx install /path/to/DevTask`. Проверьте выбранную команду через
-`command -v dev-task` и `dev-task --help`. Для разового запуска используйте
-`python -m dev_task` из окружения с установленным пакетом.
-
-Обе версии используют общие настройки проектов, каталог запусков и worktree.
 Для продолжения прерванной реализации или исправления повторите `run` с прежней
 карточкой, конфигурацией и флагами, опустив `--rerun`, если он был в исходной
 команде. Флаг `--rerun` начинает новый цикл и сбрасывает счётчики попыток
@@ -84,8 +35,7 @@ python -m pip show dev-task
 
 ## Использование
 
-Команда доступна из любого каталога. Для версии Python также работают
-`python -m dev_task` и `./dev-task` из каталога исходников.
+Команда доступна из любого каталога.
 Репозиторий выбирается через `--project`, по умолчанию используется текущий каталог.
 Из вложенного каталога определяется Git-корень. Настройки по умолчанию читаются
 из `<git-root>/.dev-task/config.json`; `--config` задаёт другой JSON без объединения.
@@ -120,7 +70,7 @@ dev-task publish tasks/task.md
 dev-task run /path/to/task.md --project /path/to/project --local-only
 ```
 
-Команды проверок задаются проектом: Python — `python3 -m unittest discover -s tests`,
+Команды проверок задаются проектом: Go — `go test ./...`,
 Android/KMP — нужные команды `./gradlew`, JavaScript — например `npm test`.
 Git/GitHub workflow общий для всех стеков.
 
@@ -187,23 +137,22 @@ Codex запускается в новой сессии. Coding и исправ�
 задачи сразу сообщит её идентификатор. После освобождения слота команду
 можно запустить снова. `report` не занимает слот.
 
-После создания worktree скрипт `dev_task/copy-worktree-local.sh` копирует из
+После создания worktree dev-task копирует из
 основного checkout `.codex/config.toml` и личные skills из `.agents/skills`.
 Skill копируется, если содержит `SKILL.md` и этот файл игнорируется Git
 (например, через `.git/info/exclude` или `.gitignore`). Отслеживаемые и
 неигнорируемые skills пропускаются; существующий skill в worktree защищён
 от перезаписи, если его `SKILL.md` не игнорируется Git.
-Скрипт вызывается через Bash с аргументами `MAIN_REPO_PATH` и
-`WORKTREE_PATH` до setup; для копирования skills требуется `rsync`.
+Копирование выполняется до setup. Для копирования skills требуется `rsync`.
 Успешное копирование не повторяется при продолжении задачи. При ошибке
 повторный запуск повторяет копирование в уже созданный worktree.
 
 Планировщик изучает карточку, проект и текущий diff. Он возвращает структурированный
-план изменений и проверок критериев приёмки. Скрипт сохраняет его в
+план изменений и проверок критериев приёмки. DevTask сохраняет его в
 `attempt-*/planning-N/plan.md` вне worktree и передаёт путь coding, review и всем
 исправляющим сессиям. Ошибка, blocker или неверный результат planning останавливают
 работу до coding. Планировщик не должен менять исходники, новые файлы, права,
-индекс, ветку или HEAD; скрипт проверяет это и после ошибки/прерывания.
+индекс, ветку или HEAD; DevTask проверяет это и после ошибки или прерывания.
 
 `run --skip-planning` пропускает planning дополнительно к профилю. Причина
 сохраняется между обычными запусками; сменить режим можно через `--rerun`.
@@ -242,7 +191,7 @@ dev-task publish android-tasks/APP-1/task.md --config config.json
 
 Перед созданием коммита отдельная сессия с профилем `agents.text` и sandbox
 `read-only` составляет краткое сообщение
-на русском по проверенному diff. Скрипт добавляет только номер Jira:
+на русском по проверенному diff. DevTask добавляет только номер Jira:
 `KRMA-10003 Добавил обработку ошибки на экране подачи`, без суффикса имени задачи.
 Сообщение сохраняется в состоянии и переиспользуется после ошибки коммита;
 изменение проверенного кода вызывает новую генерацию. Ошибка модели или неверный
@@ -278,7 +227,7 @@ Review проверяет полный PR, а luna описывает тольк
 Состояние находится в `runs_root/<repo-key>/<issue>/state.json`. Там же лежат
 `report.json`, `report.md`, копия карточки и каталоги `attempt-*` с промптами,
 результатами и журналами. Для planning, review и исправлений создаются отдельные каталоги.
-Скрипт сохраняет проверенный Git-снимок, профиль, результаты review и историю
+DevTask сохраняет проверенный Git-снимок, профиль, результаты review и историю
 исправлений; обычный `run` продолжает незавершённый этап и не сбрасывает лимиты.
 `--rerun` до коммита начинает новый цикл с текущим diff и сохраняет прежнюю
 историю и расход токенов.
@@ -312,8 +261,7 @@ dev-task report android-tasks/APP-1/task.md --config config.json
 После завершения `run`, `publish`, `report` и `review` CLI один раз выводит
 полное содержимое итогового `report.md` в stdout. При ошибке или Ctrl+C отчёт
 также выводится, если он сформирован в текущем вызове. Ошибка чтения отчёта
-выводится в stderr и сохраняет код завершения команды. При использовании
-Python API автоматического вывода в консоль нет.
+выводится в stderr и сохраняет код завершения команды.
 
 Подробные команды и пути к журналам описаны в [WORKFLOW.md](WORKFLOW.md).
 
@@ -323,7 +271,7 @@ Python API автоматического вывода в консоль нет.
 (например, Gradle не смог открыть сокет). Завершённая реализация возвращает
 `implemented` и пустой `blockers`, даже если есть такие ограничения. Статусы
 `blocked` и `needs_input` требуют непустого `blockers`: это причины, мешающие
-завершить реализацию, включая неустранённые ошибки обязательных checks скрипта.
+завершить реализацию, включая неустранённые ошибки обязательных checks.
 
 После реализации dev-task сам запускает все `config.checks` в своём окружении.
 Только их успех для текущего снимка разрешает review, commit и публикацию.
@@ -338,61 +286,30 @@ PR; они не заменяют результаты обязательных c
 
 ## Структура кода
 
-Точка входа нативной команды находится в `cmd/dev-task`, реализация — в `internal`.
-Скрипт `./dev-task`, пакетная команда Python и `python -m dev_task` используют
-`dev_task.cli.main(argv=None)`. Публичный API Python доступен через `dev_task.api`.
-
-| Модули пакета `dev_task` | Ответственность |
+| Путь | Ответственность |
 | --- | --- |
-| `cli`, `console` | Аргументы, отображение событий и коды выхода |
-| `api`, `models`, `events` | Python API, запросы/результаты и контекст выполнения |
-| `workflow` | Последовательность этапов и продолжение PR |
-| `card`, `config`, `state` | Карточка; конфигурация и профили; миграции и история циклов |
-| `planning`, `coding`, `checks`, `review`, `publishing` | Этапы workflow и принадлежащие им циклы исправлений |
-| `plan_context`, `contracts` | Целостность плана и общий контекст; схемы, валидация и правила результатов |
-| `codex`, `sessions` | Запуск Codex; учёт жизненного цикла сессии |
-| `reports`, `usage` | Восстановление и формирование отчётов; токены и лимиты подписки |
-| `repository`, `github`, `processes` | Git/worktree и снимки; GitHub CLI и PR; выполнение подпроцессов |
-| `storage`, `errors` | Файловое хранение; исключения и проверка условий |
+| `cmd/dev-task` | Точка входа, аргументы и коды выхода |
+| `internal/workflow` | Выполнение задачи, проверки, исправления и публикация PR |
+| `internal/branchreview` | Ревью удалённой ветки |
+| `internal/inputs`, `internal/state` | Карточки, конфигурация, профили и состояние workflow |
+| `internal/codex`, `internal/progress`, `internal/reports` | Сессии Codex, прогресс и отчёты |
+| `internal/repository`, `internal/processes`, `internal/storage` | Git, worktree, подпроцессы и файлы |
 
-Зависимости направлены от `cli` через `api` к `workflow`, затем к этапам и инфраструктуре.
-Этап review использует checks, checks — coding. Запуск модели использует цепочку
-`codex → sessions → reports → usage`. Общие проверки Git-снимка находятся в
-`repository`, проверка принятого плана — в `plan_context`, а правила результатов
-review — в `contracts`. Благодаря этому публикация не импортирует этапы checks
-или review. Нижние модули не импортируют `workflow` или `cli`.
-
-Все импорты внутри пакета явные и находятся на уровне модуля. `__init__.py` не
-реэкспортирует функции и не запускает код. Ограничения зависимостей и отсутствие
-циклов проверяет `tests/test_architecture.py`.
-
-Тесты актуального workflow используют локальный Git и подставные Codex/gh
-с карточками KRMA/AAS:
+Проверки из каталога исходников DevTask:
 
 ```bash
-python3 -m unittest discover -s tests -p test_check_repairs.py -v
-python3 -m unittest discover -s tests -p test_usage_reports.py -v
-python3 -m unittest discover -s tests -p test_code_review.py -v
-python3 -m unittest discover -s tests -p test_planning.py -v
-python3 -m unittest discover -s tests -p test_commit_messages.py -v
-python3 -m unittest discover -s tests -p test_continue_pr.py -v
-python3 -m unittest discover -s tests -p test_verification_limits.py -v
-python3 -m unittest discover -s tests -p test_check_resume.py -v
-python3 -m unittest discover -s tests -p test_architecture.py -v
-python3 -m unittest discover -s tests -p test_cli.py -v
+go test ./...
+go vet ./...
 ```
 
-Для запуска полного набора на Python 3.10+ используйте
-`python3 -m unittest discover -s tests`. В него входят интеграционные тесты
-`test_workflow.WorkflowTest` и тесты публичного API в `test_api.py`.
-Результат базового прогона зафиксирован в [плане миграции на Go](docs/migration/README.md#baseline-status).
-Полная проверка совместимости обеих версий описана в [подзадаче 15](docs/migration/README.md#15-verify-interoperability-and-release).
+Команда `bash scripts/verify-release.sh` также собирает бинарник и проверяет справку CLI.
+Для тестов нужны Git и `rsync`.
 
 ## Окружение команд
 
 `env` — объект строковых переменных окружения. Значения переопределяют
 унаследованное окружение для всех дочерних процессов, включая setup, checks,
-Codex, Git и gh. Глобальное окружение процесса Python не изменяется.
+Codex, Git и gh.
 
 ```json
 {"env": {"ANDROID_HOME": "/path/to/sdk", "JAVA_HOME": "/path/to/jdk"}}
@@ -401,35 +318,6 @@ Codex, Git и gh. Глобальное окружение процесса Pytho
 Старое поле `android_home` поддерживается как алиас: раскрывает `~` и путь
 относительно JSON, задаёт `ANDROID_HOME`, только если его нет в унаследованном
 окружении. Явный `env.ANDROID_HOME` имеет приоритет над обоими.
-
-## Использование ядра
-
-```python
-from pathlib import Path
-from dev_task.api import Orchestrator, RunRequest, TaskRequest, load_project
-
-project = load_project(Path("/path/to/project"))
-events = []
-orchestrator = Orchestrator(project, on_event=events.append)
-result = orchestrator.run(RunRequest(Path("/path/to/task.md"), local_only=True))
-print(result.status, result.report_path)
-orchestrator.report(TaskRequest(Path("/path/to/task.md")))
-```
-
-Методы `run`, `publish`, `report`, `review` синхронные. Для review используется
-`ReviewRequest(branch="feature/task", base="main")`. Все методы возвращают
-`OperationResult` со статусом, каталогом запуска, путями состояния/отчёта,
-worktree и PR при наличии. Ошибки workflow вызывают `TaskError`, ошибки I/O
-сохраняют исходный тип; `KeyboardInterrupt` сохраняет состояние перед выходом.
-
-Без `on_event` ядро ничего не печатает. `ProgressEvent` содержит `kind`,
-`operation`, `stage`, `status`, `message` и `details`: агент/модель/сессия,
-попытки исправлений, проверки, пути журналов и отчётов. Используйте поля события,
-не разбирайте текст сообщения. Обработчики вызываются синхронно; их исключения
-распространяются вызывающему коду. Контекст наблюдателя и окружения изолирован
-через `ContextVar` и восстанавливается после каждого вызова, включая ошибку.
-Для TUI или расширения редактора можно вызывать API в рабочем потоке и
-передавать события интерфейсу. Для API действует тот же лимит трёх операций на репозиторий.
 
 ## Review удалённой ветки
 
@@ -449,7 +337,7 @@ dev-task review feature/APP-1234 --base develop --config config.json
 Поддерживаются псевдонимы из `models`. Codex работает в `read-only`.
 Setup, checks и автоматические исправления не запускаются.
 
-Для непустого diff скрипт создаёт detached worktree вне основного checkout.
+Для непустого diff DevTask создаёт detached worktree вне основного checkout.
 Основной checkout может содержать staged, unstaged и untracked изменения.
 Локальные ветки и remote-tracking refs не обновляются. После завершения, ошибки
 или прерывания чистый временный worktree удаляется; при наличии изменений,
@@ -482,9 +370,3 @@ Setup, checks и автоматические исправления не зап
 [Начато] Получение изменений из Git
 [Готово] Получение изменений из Git — 2.3 с
 ```
-
-Наблюдатели Python API дополнительно получают события `kind="step"`:
-`details.step_id`, `details.parent_id` (или `None`), `details.name` и `status`
-(`started`, `completed`, `failed`, `interrupted`). События `stage` сообщают
-`skipped`/`reused`, а `retry` — номер и лимит попыток. Новые события дополняют
-существующие; без наблюдателя API ничего не печатает.

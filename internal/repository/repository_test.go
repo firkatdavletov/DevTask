@@ -171,24 +171,31 @@ func TestPrepareCheckpointsBeforeCopyAndLocksGitWrites(t *testing.T) {
 	card := inputs.Card{Issue: "DEMO-1", Base: "develop"}
 	tree := storage.TaskDir(cfg.WorktreesRoot, repo, card.Issue)
 	path := filepath.Join(t.TempDir(), "state.json")
+	config := filepath.Join(repo, ".codex", "config.toml")
+	if err := os.MkdirAll(filepath.Dir(config), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(config, []byte("# Local Codex settings\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	env := []string{"TEST=value"}
 	copyFailure := errors.New("copy failed")
-	var scripts []string
+	copies := 0
 	client := Client{Env: env, Runner: captureRunner{capture: func(cmd processes.Command, allow bool) (processes.Result, error) {
 		if !slices.Equal(cmd.Env, env) {
 			t.Fatalf("missing child environment: %v", cmd)
 		}
 		args := cmd.Args
-		if args[0] == "bash" {
-			if cmd.Dir != repo || !slices.Equal(args[2:], []string{repo, tree}) || !storage.IsFile(args[1]) {
+		if args[0] == "cp" {
+			if cmd.Dir != repo || !slices.Equal(args[1:], []string{config, filepath.Join(tree, ".codex", "config.toml")}) {
 				t.Fatalf("unexpected copy command: %v", cmd)
 			}
 			saved, err := state.Load(path)
 			if err != nil || saved["local_files_copied"] != false {
 				t.Fatalf("checkpoint before copy: %v, %v", saved, err)
 			}
-			scripts = append(scripts, args[1])
-			if len(scripts) == 1 {
+			copies++
+			if copies == 1 {
 				return processes.Result{}, copyFailure
 			}
 			return processes.Result{}, nil
@@ -238,8 +245,8 @@ func TestPrepareCheckpointsBeforeCopyAndLocksGitWrites(t *testing.T) {
 			t.Fatalf("resume: %v, %v", saved, err)
 		}
 	}
-	if len(scripts) != 2 || storage.IsFile(scripts[0]) || storage.IsFile(scripts[1]) {
-		t.Fatalf("unexpected copy count or leftover temporary file: %v", scripts)
+	if copies != 2 {
+		t.Fatalf("copy attempts = %d, want 2", copies)
 	}
 }
 

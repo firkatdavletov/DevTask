@@ -10,16 +10,12 @@ permissions:
   contents: read
 
 jobs:
-  parity:
+  verify:
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: macos-15
-            python: '3.12'
-          - os: ubuntu-24.04
-            python: '3.11'
+        os: [macos-15, ubuntu-24.04]
     steps:
       - uses: actions/checkout@v6
         with:
@@ -28,15 +24,5 @@ jobs:
         with:
           go-version: '1.25.x'
           cache-dependency-path: go.sum
-      - uses: actions/setup-python@v6
-        with:
-          python-version: ${{ matrix.python }}
-      - name: Install and smoke-test the Python package
-        run: |
-          python3 -m pip install .
-          cd "$RUNNER_TEMP"
-          dev-task --help
-          python3 -m dev_task --help
-          python3 -c 'from dev_task.api import Orchestrator'
-      - name: Verify native CLI parity
+      - name: Verify Go CLI
         run: bash scripts/verify-release.sh

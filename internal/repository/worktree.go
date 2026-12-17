@@ -9,7 +9,6 @@ import (
 	"strings"
 	"syscall"
 
-	assets "github.com/firkatdavletov/DevTask/dev_task"
 	"github.com/firkatdavletov/DevTask/internal/inputs"
 	"github.com/firkatdavletov/DevTask/internal/progress"
 	"github.com/firkatdavletov/DevTask/internal/state"
@@ -202,18 +201,4 @@ func (c Client) create(ctx context.Context, cfg inputs.Config, card inputs.Card,
 		"phase": "prepared", "local_files_copied": false,
 	}
 	return saved, saved.Save(path)
-}
-
-func (c Client) copyLocal(ctx context.Context, repo, worktree string) error {
-	dir, err := os.MkdirTemp("", "dev-task-copy-*")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(dir)
-	script := filepath.Join(dir, "copy-worktree-local.sh")
-	if err := os.WriteFile(script, []byte(assets.CopyWorktreeLocal), 0600); err != nil {
-		return err
-	}
-	_, err = c.capture(ctx, repo, false, "bash", script, repo, worktree)
-	return err
 }

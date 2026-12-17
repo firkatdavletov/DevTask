@@ -1,9 +1,0 @@
-#!/usr/bin/env python3
-"""Project-independent Codex task orchestration. Python 3.10+."""
-import sys
-
-from dev_task.cli import main
-
-
-if __name__ == "__main__":
-    sys.exit(main())

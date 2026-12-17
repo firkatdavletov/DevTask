@@ -11,7 +11,7 @@
   },
   "setup": [],
   "checks": [
-    {"name": "Unit tests", "argv": ["python3", "-m", "unittest", "discover", "-s", "tests"]}
+    {"name": "Tests", "argv": ["go", "test", "./..."]}
   ],
   "env": {},
   "allow_paths": ["**"],
