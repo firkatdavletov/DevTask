@@ -6,13 +6,17 @@
 
 ## 1. Подготовьте инструменты
 
-Нужны Python 3.10+, Git, `gh` и авторизованный Codex CLI. Для Android-проекта
-настройте JDK и SDK. Установите зависимость скрипта:
+Нужны Git, Bash, `gh` и авторизованный Codex CLI. Для Android-проекта
+настройте JDK и SDK. Установите нативный `dev-task` и проверьте, какая версия
+команды запускается. [Инструкция для macOS и Linux](README.md#установка-на-macos-и-linux)
 
 ```bash
-pipx install .
+command -v dev-task
 dev-task --help
 ```
+
+При смене версии CLI используйте прежние карточку, конфигурацию и worktree.
+Порядок [возврата к Python](README.md#возврат-к-версии-python) описан в README.
 
 В `.dev-task/config.json` целевого проекта укажите `github_repo`, корни `worktrees_root` и
 `runs_root`, `setup`, обязательные `checks`, а также `allow_paths` и
@@ -196,7 +200,9 @@ checks или публикацию. Она работает и для опубл
 показателей или для старых запусков без снимков процент неизвестен. Пропуск
 review означает «качество не оценивалось».
 
-Полный набор запускается через `python3 -m unittest discover -s tests`.
+Тесты Python запускаются через `python3 -m unittest discover -s tests`.
+Для проверки совместимости обеих версий запустите `bash scripts/verify-release.sh`
+из каталога исходников DevTask.
 
 ## Review удалённой ветки
 

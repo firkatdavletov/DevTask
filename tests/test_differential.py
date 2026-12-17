@@ -129,13 +129,18 @@ sys.exit(42)
         self.assertEqual(set(diff), {"exit code", "runs/<repo-key>/DEMO-1/report.md"})
         self.assertEqual(diff["exit code"], (0, 42))
 
-@unittest.skipUnless(os.environ.get("DEV_TASK_GO_BINARY"), "set DEV_TASK_GO_BINARY to test the Go preview")
+@unittest.skipUnless(os.environ.get("DEV_TASK_GO_BINARY"), "set DEV_TASK_GO_BINARY for CLI input parity")
 class GoInputsTest(unittest.TestCase):
     def compare(self, args, prepare=None, *, cwd=".", code=1):
         binary = Path(os.environ["DEV_TASK_GO_BINARY"]).resolve(strict=True)
         reference = observe(PYTHON_CLI, args, prepare, cwd=cwd)
         preview = observe((str(binary),), args, prepare, cwd=cwd)
         self.assertEqual(reference["exit code"], code, reference["stderr"])
+        # Older argparse versions quote each choice. Go uses the Python 3.12 spelling.
+        reference["stderr"] = reference["stderr"].replace(
+            b" (choose from 'run', 'publish', 'report', 'review')\n",
+            b" (choose from run, publish, report, review)\n",
+        )
         self.assertEqual(differences(reference, preview), {})
         self.assertNotIn("calls", preview)
         return preview

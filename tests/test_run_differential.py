@@ -65,11 +65,13 @@ if os.getenv("TIMEOUT_SETUP"):
     time.sleep(5)
 """
 
-CHECKPOINT = """
+CHECKPOINT = r"""
 saved, = (root / "runs").glob("*/DEMO-1/state.json")
 (result_path.parent / "checkpoint.json").write_bytes(saved.read_bytes())
 if os.getenv("MUTATE_AND_INTERRUPT") and stage == "planning":
     Path("app/name.txt").write_text("changed during planning")
+if os.getenv("INTERRUPT_STAGE") == "coding" and stage == "coding":
+    Path("app/partial.txt").write_text("partial implementation\n")
 """
 
 
@@ -324,3 +326,22 @@ class RunDifferentialTest(RunComparison):
                 expected = ["planning", "coding", "coding"] if command == self.go else ["planning", "coding"]
                 self.assertEqual(stages, expected)
                 self.assertIn("runs/checked", result)
+
+    def test_interrupted_coding_handoffs_preserve_the_plan_and_edits(self):
+        args = (*INPUT_ARGS, "--local-only", "--skip-review")
+        for first, last in ((PYTHON_CLI, self.go), (self.go, PYTHON_CLI)):
+            with self.subTest(resume=last):
+                result, stderr = self.launch(last, args, [
+                    (first, {"INTERRUPT_STAGE": "coding"}, [], 130, None),
+                ], {}, complexity="medium", timeout=10, empty_setup=False)
+                self.assertEqual(result["exit code"], 0, stderr)
+                saved, stopped = result[RUN + "state.json"], result["runs/step-1.json"]
+                self.assertEqual(stopped["phase"], "prepared")
+                self.assertTrue(stopped["coding_started"])
+                self.assertEqual(saved["phase"], "verified")
+                for field in ("cycle_id", "worktree", "plan_path", "plan_sha256", "planning_history"):
+                    self.assertEqual(saved[field], stopped[field], field)
+                self.assertNotIn(RUN + "attempt-2/setup.json", result)
+                self.assertEqual([call["stage"] for call in result["codex-calls.jsonl"]],
+                                 ["planning", "coding", "coding"])
+                self.assertIn(b"+partial implementation\n", result["runs/index"])

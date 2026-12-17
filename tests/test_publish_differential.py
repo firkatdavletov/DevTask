@@ -79,6 +79,11 @@ if sys.argv[1:3] == ["pr", "list"] and os.environ.get("BAD_PR_LIST"):
     print("{")
     sys.exit(0)
 if sys.argv[1:3] == ["pr", "list"]:''')
+    script = script.replace('    print(pr["url"])', '''    if os.environ.get("INTERRUPT_PR_CREATE"):
+        import signal, time
+        os.kill(os.getppid(), signal.SIGINT)
+        time.sleep(3)
+    print(pr["url"])''')
     gh.write_text(shebang + "\n" + TRACE + script)
     fake = root / "bin/codex"
     fake.write_text(fake.read_text().replace('if "subject" in schema["properties"]:\n    sys.stdin.read()', r"""
@@ -324,6 +329,21 @@ class PublishDifferentialTest(PublicationComparison):
                 self.assertEqual(result["exit code"], 0, stderr)
                 self.assert_published_once(result)
                 self.assertEqual(result["runs/step-1.json"]["commit_sha"], result[RUN + "state.json"]["commit_sha"])
+
+    def test_interrupted_pr_creation_handoffs_reuse_the_commit_and_pr(self):
+        for first, last in ((PYTHON_CLI, self.go), (self.go, PYTHON_CLI)):
+            with self.subTest(resume=last):
+                result, stderr = self.launch(last, PUBLISH, [
+                    (first, GOOD | {"INTERRUPT_PR_CREATE": "1"}, ["run"], 130, None),
+                ], GOOD, complexity="medium", timeout=10)
+                self.assertEqual(result["exit code"], 0, stderr)
+                self.assert_published_once(result)
+                saved, stopped = result[RUN + "state.json"], result["runs/step-1.json"]
+                self.assertEqual(stopped["phase"], "committed")
+                self.assertNotIn("pr", stopped)
+                for field in ("cycle_id", "worktree", "commit_sha", "checked_tree"):
+                    self.assertEqual(saved[field], stopped[field], field)
+                self.assertNotIn(RUN + "attempt-2/commit.log", result)
 
     def test_publish_without_state(self):
         reference = observe(PYTHON_CLI, PUBLISH, setup_inputs)

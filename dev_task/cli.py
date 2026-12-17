@@ -1,4 +1,4 @@
-"""Project-independent Codex task orchestration. Python 3.10+."""
+"""Project-independent Codex task orchestration."""
 from __future__ import annotations
 
 import argparse
