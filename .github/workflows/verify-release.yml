@@ -1,0 +1,42 @@
+name: Verify release
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  parity:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            python: '3.12'
+          - os: ubuntu-24.04
+            python: '3.11'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.25.x'
+          cache-dependency-path: go.sum
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install and smoke-test the Python package
+        run: |
+          python3 -m pip install .
+          cd "$RUNNER_TEMP"
+          dev-task --help
+          python3 -m dev_task --help
+          python3 -c 'from dev_task.api import Orchestrator'
+      - name: Verify native CLI parity
+        run: bash scripts/verify-release.sh

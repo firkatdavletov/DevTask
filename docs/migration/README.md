@@ -2,7 +2,7 @@
 
 This roadmap transitions the DevTask CLI to Go incrementally. The Python implementation is the behavioral reference throughout the migration. Follow the [migration rules](../PYTHON_TO_GO_MIGRATION_RULES.md) for every task.
 
-The native Go CLI becomes the recommended macOS and Linux installation after the release gate passes. The existing Python API, `python -m dev_task`, and pip/pipx installations remain supported. Any retirement of those interfaces requires a separate decision.
+The native Go CLI is the recommended macOS and Linux installation. The Python API, `python -m dev_task`, and pip/pipx installations are supported. Any retirement of those interfaces requires a separate decision.
 
 ## Working agreements
 
@@ -351,6 +351,28 @@ Verification on macOS arm64 with Python 3.12.16 and Go 1.27.4 covered all 221 Py
 Run the complete parity matrix on macOS and Linux. Build and smoke-test native binaries, document installation and rollback, and make the native CLI the recommended installation after the gates pass.
 
 **Acceptance** Python-to-Go and Go-to-Python handoffs succeed after interrupted coding, repair, and publication, using the same saved state and worktree. Full Python, Go, differential, and `go vet` checks pass on supported platforms. Existing Python installations and the importable API remain supported.
+
+**Status** Complete. All 334 Python and differential tests passed on each host, along with `go test ./...`, `go vet ./...`, and the native binary smoke tests. The installed Python command, module, and public API also passed smoke tests on both hosts.
+
+| Verification host | Go | Python |
+| --- | --- | --- |
+| macOS 27.2.1 arm64 | 1.27.4 | 3.12.16 |
+| Debian 12 arm64 in Docker | 1.25.14 | 3.11.2 |
+
+The release checks build and run the native CLI on each host. The full Python test discovery includes the differential suite with all four probes enabled. The handoff cases interrupt coding after a partial edit, both kinds of repair, and publication after the fake GitHub command records the Draft PR. In each direction the other CLI resumes the same cycle and worktree. A resumed publication reuses the saved commit and the existing PR.
+
+The unknown-command comparison accounts for the quotes around individual choices in older Python `argparse` diagnostics. The Go CLI uses the Python 3.12 format.
+
+Run the same gate on macOS or Linux from the source checkout with Go 1.25 or newer, Python 3.10 or newer, Git, Bash, and rsync installed. Activate a Python virtual environment before installing the reference package.
+
+```sh
+python3 -m pip install .
+bash scripts/verify-release.sh
+```
+
+GitHub Actions runs the gate on macOS and Linux and smoke-tests the installed Python command, module, and API. The local gate writes the native executable to `build/release/dev-task`. [Workflow](../../.github/workflows/verify-release.yml)
+
+See the instructions for [native installation](../../README.md#установка-на-macos-и-linux) and [rolling back to Python](../../README.md#возврат-к-версии-python).
 
 ## Baseline status
 

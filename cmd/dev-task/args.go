@@ -14,7 +14,7 @@ const usage = `usage: dev-task [-h] [--base BASE] [--config CONFIG] [--project P
 `
 
 const help = usage + `
-Project-independent Codex task orchestration. Python 3.10+.
+Project-independent Codex task orchestration.
 
 positional arguments:
   {run,publish,report,review}
